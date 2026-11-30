@@ -1,14 +1,50 @@
 # 大脸猫阅读（Story App）项目背景、功能与实现概览
 
-**10月22日最新进展：Piper开发与模拟器客观候选验收完成。** 按[已批准实施计划](superpowers/plans/2026-10-22-piper-listening-replacement.md)完成单一Piper后端、C/F双声且C默认、中文前端、设置与资源清理；中点及数字范围停读已窄修复验，控制回归和升级往返通过。最终C／1.45×已完成15分钟自然跨章、熄屏及定时停止，另补实际播放中结束进程后的恢复验证。**用户明确将主观核听及F原速0.612秒交接听感后补、不作为本轮卡点，据此交付试用候选；声音不标为通过，手机温耗与热态音质待验。** 历史失败窗口保留原结论，[讨论稿](superpowers/specs/2026-10-22-piper-listening-replacement.md)保留选型依据。
+**11月13日神里绫人蒸馏BERT试听与成本：** 按用户要求替换为Voine现成约32MB中文BERT，保持SID7、声学MNN权重、两线程及High运行精度；原BERT基线未重跑。新同文热态等待3.471秒、CPU累计6.555秒、合成后RSS405.47MiB、含加载峰值690.50MiB，分别比原BERT／MNN减少15.5%、16.1%、76.2%、75.7%。原始音长由9.520降至9.067秒，耗时收益包含长度变化，听感未验收。新版本约97.6%的CPU落在时长展开／反向Flow／Decoder合组，不能算作单独声码器占比。新旧原速／1.5倍下载链接、特征适配和精度边界见[本轮记录](../app/build/outputs/ayato-distilled-cost-20261113/README.md)；未改App或验证Android温耗。
 
-更新时间：2026-10-22。**Piper替换及模拟器客观候选已交付；手机温耗尚未验证，不能宣称发热问题已解决。** 15 Ultra和17 Pro均有1.45×下发热及随发热出现失真的反馈；小米浏览器、番茄和网盘App断网朗读本地小说是用户的体验对照。免费、离线、男声及尽量一体打包偏好继续成立，目标仍是朗读通顺、低运算、长听舒适。广泛路线调查见[可行性报告](superpowers/specs/2026-10-21-offline-tts-landscape.md)，MNN、新克隆模型、高通NPU及雷军声轻量训练保留为未实施后备方向，不混入当前替换范围。用户反馈时的手机安装包身份与“热后失真”机制未完成新取证，不能从相关性推定根因；[BUG-062](knowledge/bugs/BUG-2026-062-zipvoice-long-listening-thermal.json)继续调查。
+**11月13日ZipVoice四步完整参考本地复测：** 按用户要求复用旧Distill INT8、完整6.057秒雷军参考，显式四步，统一CPU两线程及与SSB1448／神里绫人相同57字五次调用。热态中位等待7.665秒、CPU累计15.299秒、合成后RSS432.19MiB、含加载峰值570.50MiB；CPU约为SSB1448的9.44倍、神里绫人MNN的1.96倍。其他基线未重跑。五次调用重复处理参考条件，结论只覆盖这一分段方式；不能拿旧50字三步一次调用的数据算前后收益。原速／1.5倍样音、参数与证据见[本轮记录](../app/build/outputs/zipvoice-cost-20261113/README.md)。未改App或APK，不作为手机耗电结论。
 
-**Piper试用候选APK（主观核听后补、不阻塞交付）：** [ARM64 debug候选包](/Users/longshengxi/proj/story_app/app/build/outputs/piper-20261022/daliamao-piper-56a17a6-arm64.apk)，136,705,189字节，代码`56a17a6`已推送；SHA256 `76f182097c944533173d5b19abca275ca7579ab835c9ba7f95721d016a8f901b`，签名与旧版一致。ZipVoice回退基线仍保留在下方原位置；此候选身份不表示主观音质或手机发热已验收。
+**11月13日神里绫人MNN转换与桌面复测：** 按用户要求先做MNN转换与桌面比较，SSB1448基线直接复用、未重跑；为观察转换收益，本轮保持原BERT及FP32。MNN3.5四个模块已通过动态长度数值检查及同文完整合成；两线程热态等待4.108秒、CPU累计7.812秒、合成后RSS约1.66GiB、含加载峰值2.77GiB。较原PyTorch实现RSS降低36.7%，但等待增加21.1%、CPU增加47.4%，峰值仅降5.2%；相对SSB1448分别约5.02／4.82／5.39／8.53倍。原速、1.5倍独立试听及测量边界见[本轮交付](../app/build/outputs/ayato-mnn-cost-20261113/README.md)。尚未使用蒸馏或量化，桌面结果不代表Android温耗；MNN模型已保留，未改App或APK。
 
-**已取得的选型证据：** 用户认可[六男声试听](../app/build/outputs/现成男声试听-20261022)中的C（SSB1020／SID30）和F（SSB0863／SID151）。同M1 Pro、sherpa1.13.8、两线程、50字输入，三轮交替初筛显示C/F同文热运行CPU较ZipVoice三步完整参考减少71.5%／73.2%；条件、归一指标及限制由[研究第15节](superpowers/specs/2026-10-21-offline-tts-landscape.md#15-10月22日cf认可与本机计算成本初筛)和[原始结果](../app/build/outputs/tts-cost-20261022/README.md)维护。样音用人工拼音，性能测试用固定小词典；结果支持投入候选，不是完整前端或手机节电／温降结论。该初筛发生在接入App前；当前已接入，但尚未试听全部174声，也未开展新的手机验证。
+**11月13日神里绫人与现行声音的本地成本：** 按用户要求做同文比例测量，M1 Pro CPU、两边均两线程，同一57字符正文按生产语义边界分五句，独立进程各首次合成后再测三次取中位数。相对当前Piper／SSB1448，神里绫人完整前端（含每次BERT）及声学合成的CPU累计时间约**3.27倍**、等待时间**4.15倍**、合成后RSS **8.52倍**，含加载的进程历史峰值RSS **8.99倍**；[本地测试记录](../app/build/outputs/tts-cost-ayato-20261113/README.md)维护实际数值、波动及原始JSON。这是当前PyTorch与sherpa／ONNX实现的本机相对成本，非完整App或手机耗电／发热比例；未改引擎、音色或APK。
 
-**声音筛选历史：** 本轮C不是此前公开样音C「超文」。超文曾获用户初步认可，随后朋友反馈“油腻、咯痰”，用户确认原速也明显，故暂不定选；不据此归因于倍速、发热或否定所有Piper声音。[历史判断](superpowers/specs/2026-10-21-offline-tts-landscape.md#12-超文原速喉音反馈与后续筛选)及[已保存的超文录音](../app/build/outputs/超文试听-20261021)保留。用户嫌卡的本机试听HTTP服务保持停止，临时浏览器页已关闭；网页卡顿不构成Piper推理性能证据。旧Kokoro、先前未选用的fanchen-wnj及撤回的ZipVoice配置不重新加入候选。
+**11月13日guetLzy系列Top3：** 用户反馈该系列“听感还行”，要求比较并选三声；这不是对某一声接近原视频的确认。已比较16个配置角色的同文A，并给五个男角色候选全部补B，原速／1.5倍独立评分；按预先固定的四项最低分排序，推荐**神里绫人SID7、钟离SID0、提纳里SID13**。神里绫人两段原速均领先，钟离两段倍速均领先；仅按倍速选声时第三名为魈SID2。共21条原始录音、42条独立MP3，Top3包含12条及单独参考，见[本轮试听与完整比较](../app/build/outputs/guetlzy-top3-20261113/README.md)。机器分数经旧C／F及参考两半校准，只辅助选声，不代表听感或相似百分比。隔离推理环境、官方源码包与评分模型已保留便于继续试音；未修改产品声音、引擎或APK，Android成本尚未验证。
+
+**11月12日guetLzy试跑：** 用户认可先验证技术链路能运行，再找低成本试听；AI科比、AI丁真保留为技术样本，不作为目标旁白候选。按随后指定的`guetLzy/Bert-vits2`，已在电脑CPU用官方1.1.1实现、按权重恢复flow四层，完整严格加载1123个参数并生成钟离SID0／神里绫人SID7两条同文短音频，均有独立原速／1.5倍速文件，见[试跑交付](../app/build/outputs/guetlzy-bv2-20261112/README.md)。这证明该权重可以在电脑端出音，不代表准确训练版本已确定、所有角色可用、音色相似或Android低热／长听通过。权重包含日文特征通道，不能称已裁剪的纯中文轻量版；中文推理无需日文BERT。此前调查的`kh`／`boc`／`ign`仍未试跑，来源和阶段记录见[调查第8、9节](superpowers/specs/2026-11-11-offline-tts-options-review.md#8-低成本试听来源检索2026-11-12)。该阶段尚未有新音色获听感反馈，11月13日最新反馈与选择见页首。
+
+**11月12日Bert-VITS2-MNN独立试验：** 实际Android MNN已生成AI丁真／SID0、AI科比／SID0两套社区模型的同文短句和分段小说正文，各有原速／1.5×独立样音，见[本轮结果](../app/build/outputs/bert-vits2-mnn-20261112/README.md)。机器比较未显示相似度优势，未获听感认可。丁真188字整段两次因LOW_MEMORY终止，按标点分为四段后两模型均成功，不等于长听或手机温耗通过。作者精度执行器作用域未覆盖后续推理，不能把仅改BF16／High配置当有效精度或四线程对照；用户已明确高精度不是要求。未改产品代码、当前SSB1448资源或阅读器APK。缺音色向量的基础权重和不兼容2.4模型没有凑入候选；当前只验证上述两套2.3模型，尚未批准引擎迁移。
+
+**11月11日固定音色实际比较：** 按用户要求，以最初视频为参考，完成fanchen-C全部187个编号及wnj、theresa／193、eula／124、zenyatta／93、超文，共192个候选的合成与机器初筛，另设已否定的SSB1448对照。原速与保音高1.5×分开比较；C初筛前列的175／176／181／183及其他指定模型均补第二段正文。C175原速、C181倍速、禅雅塔值得优先听，但机器分数不等于客户听感或“相似百分比”，尚无新音色获认可。已交付分文件样音、完整187声和[比较记录](../app/build/outputs/voice-match-fixed-20261111/README.md)；没有修改产品、安装设备或打包APK，手机温耗未验证。当前App仍为SSB1448。
+
+**11月11日第二轮Argon推荐复核：** ZipVoice-Distill是旧雷军方案，低步数／短参考已有撤回经验；wnj曾试听未选，超文已有明确听感否定。CloneTTS值得关注的是作者声称的NPU路径，当前公开仓库仅文档且新版停止蒸馏模型新下载，不能直接抽源码集成。187／804编号不等于同数量已确认男声或完整角色；OmniVoice的克隆与音色设计属实，但提示词受限、资源及Android接入成本未通过本项目验证。[研究第5节](superpowers/specs/2026-11-11-offline-tts-options-review.md#5-argon-第二轮推荐zipvoice固定角色模型与-omnivoice)维护具体来源和建议。该资料核查阶段未下载权重或运行试听；随后获授权的实际比较见页首。
+
+**11月11日离线方案复核：** 按用户提供的Gemini建议研究模型与Android框架，云端不纳入。sherpa已在使用，Kokoro v1.1曾实装；Melo与Matcha未在本App实装，不能说第一部分都试过。Matcha Baker是单一女声；另查到官方收录的Matcha中英单音色版，性别未明确，值得先独立试听，不因Baker排除整个架构。tts-server值得对照更早供音和错误分阶段记录；当前官方Legado已移除源码。完整依据及建议见[本轮研究](superpowers/specs/2026-11-11-offline-tts-options-review.md)，未改音色、产品代码或APK；候选研究重新开放，尚未批准引擎迁移。
+
+**11月11日音色反馈修正：** 用户明确反馈，昨天候选1 SSB1448的独立样音本身就不像最初提供的视频，问题在选声结果，不能继续记为已认可音色。此前将“第一个很像”理解为认可候选1，但原合辑开头还含参考录音，存在对象混淆；这一可能原因尚未由用户确认。已核对实际合辑波形与交付APK，SSB1448／SID127接线一致，未发现误装成SSB1020；手机现场安装身份未知。当前已交付APK仍为SSB1448，声音选择重新开放，尚未替换或重打包。后续候选必须单独提供并标明名称，不能以174声中的机器排名替代听感相似验收；原音源App／音色名称尚待确认。
+
+**11月10日SSB1448交付：** [ARM64 debug安装包](../app/build/outputs/ssb1448-20261110/daliamao-ssb1448-20261110-arm64.apk)，136,765,701字节；SHA256 `bcecd3f1b21a5363d44b29d0d33e4c612fa13b008b55e0d71c573017eaae79be`。438项JVM、构建及lint通过，6项受影响设备回归通过；模拟器真实合成日志确认SID127，旧F请求能正常回落并完成有声播放，单音色界面及真实跨章、熄屏推进和通知暂停恢复已验证。与旧版同签名，正常覆盖安装后旧设置文件逐字节保留；本轮未新增书库升级实测或小米手机验证。[交付记录](../app/build/outputs/ssb1448-20261110/README.md)维护完整身份、证据及边界。
+
+**11月10日单音色接入：** 用户提供小说朗读录屏后，对现有Piper模型的174声作机器初筛，并换正文复核6声，交付3个候选。用户转述客户反馈第一个“很像，非常可以”，随后要求替换原C/F并打包。当前已仅开放**SSB1448／SID127**，默认及持久化标识为`piper:aishell3:ssb1448`；对应[本轮试听记录](../app/build/outputs/voice-match-20261110/README.md)的候选1，合辑中为1.5×。旧C/F、空值及无效音色在读取时自动回落到SSB1448，保留原语速、音调、定时、书籍及进度。复用当前模型权重，不增加模型下载；11月11日用户已否定该候选与原始参考的相似听感，最新选声状态见页首。
+
+**11月9日后台崩溃排查：** 用户报告17 Pro后台朗读时弹出App内部错误/崩溃，手机及故障位置、音色、语速暂不可得，提供《日化人生[科研]》。全文文本预检通过，另确认并修复预取任务串联引用导致已播PCM持续保留的缺陷：新回归先复现32段全部无法回收，修复后回收正常且尾部缓存仍可用。438项JVM、构建、3项受影响设备回归及2条代表原文实播已通过。同书总播放15分钟，其中后台熄屏约12分52秒，修复版Java堆已分配量维持约12–13MiB，原版约5分钟增至43MiB；[BUG-071](knowledge/bugs/BUG-2026-071-tts-prefetch-retains-consumed-pcm.json)记录原因与证据。该缺陷早于10月24日，尚不能认定它就是手机这次系统提示的原因。
+
+**11月9日内存修复APK：** [ARM64 debug修复包](../app/build/outputs/listening-crash-20261109/daliamao-listening-memory-fix-20261109-arm64.apk)，136,765,701字节；SHA256 `2e9fe046559d5625ed317a39fbb6913d6daa3abc4227284a5e882beb6a28d392`。同包名同签名，正常覆盖安装保留小说与设置；[交付与对照记录](../app/build/outputs/listening-crash-20261109/README.md)包含完整身份、采样和限制。尚未取得手机现场堆栈，也未加入持久化崩溃报告，不将BUG-071修复等同于本次17 Pro崩溃已经确认解决。
+
+**10月24日符号与停顿优化：** 已按用户批准计划实现并打包，完成本轮客观验收。陌生符号或字母局部降级，继续其余正文；纯不可读内容消费后继续下一段，全空书正常完成。正式分段使用中文词与字符组合边界，保留标点等级；取消全局静音压缩，按明确语义小句调整首尾停顿；连续音轨复用，进度串行异步写入。437项JVM、受影响设备回归、实际音轨及最终F／1.3×十五分钟熄屏跨章定时均通过；覆盖升级保留数据，断网冷启动合成和进程恢复已验证。完整证据及边界由[正式计划与执行记录](superpowers/plans/2026-10-24-listening-symbols-and-pauses.md)维护。
+
+截图中的`#`停读已在旧APK复现；用户原始失败整段和手机APK身份仍未取得，不猜测该符号原用途。[调查稿](superpowers/specs/2026-10-24-symbol-reading-and-prosody.md)保留改动前证据。新实现对应[BUG-069](knowledge/bugs/BUG-2026-069-piper-unclassified-symbol-blocks-narration.json)、[BUG-070](knowledge/bugs/BUG-2026-070-piper-punctuation-and-word-boundaries.json)，用户主观核听后补，不阻塞代理分析音轨并打包交付。
+
+**10月22日历史候选交付：Piper开发与模拟器客观候选验收完成。** 按[已批准实施计划](superpowers/plans/2026-10-22-piper-listening-replacement.md)完成单一Piper后端、C/F双声且C默认、中文前端、设置与资源清理；中点及数字范围停读已窄修复验，控制回归和升级往返通过。最终C／1.45×已完成15分钟自然跨章、熄屏及定时停止，另补实际播放中结束进程后的恢复验证。**用户明确将主观核听及F原速0.612秒交接听感后补、不作为本轮卡点，据此交付试用候选；声音不标为通过，手机温耗与热态音质待验。** 历史失败窗口保留原结论，[讨论稿](superpowers/specs/2026-10-22-piper-listening-replacement.md)保留选型依据。
+
+更新时间：2026-11-13。**Piper替换及模拟器客观候选已交付；手机温耗尚未验证，不能宣称发热问题已解决。** 15 Ultra和17 Pro均有1.45×下发热及随发热出现失真的反馈；小米浏览器、番茄和网盘App断网朗读本地小说是用户的体验对照。免费、离线、男声及尽量一体打包偏好继续成立，目标仍是朗读通顺、低运算、长听舒适。广泛路线调查见[可行性报告](superpowers/specs/2026-10-21-offline-tts-landscape.md)，MNN已进入独立试听阶段、尚未集成；新克隆模型、高通NPU及雷军声轻量训练仍为后备方向，不混入当前替换范围。用户反馈时的手机安装包身份与“热后失真”机制未完成新取证，不能从相关性推定根因；[BUG-062](knowledge/bugs/BUG-2026-062-zipvoice-long-listening-thermal.json)继续调查。
+
+**10月24日优化APK：** [ARM64 debug优化包](../app/build/outputs/listening-symbols-20261024/daliamao-listening-symbols-20261024-arm64.apk)，136,764,281字节；SHA256 `995842e21bfd5a23e4fee6f64559fb99dbb9f4699240f0c52294bf941ce84fd4`。同包名同签名，覆盖旧Piper数据保留已验证。源码为HEAD `a5e8047`加本轮未提交改动；[交付说明](../app/build/outputs/listening-symbols-20261024/README.md)包含源码清单与验证身份。
+
+**10月22日旧Piper回退APK：** [ARM64 debug候选包](/Users/longshengxi/proj/story_app/app/build/outputs/piper-20261022/daliamao-piper-56a17a6-arm64.apk)，136,705,189字节，代码`56a17a6`已推送；SHA256 `76f182097c944533173d5b19abca275ca7579ab835c9ba7f95721d016a8f901b`，签名与旧版一致。ZipVoice回退基线仍保留在下方原位置；此候选身份不表示主观音质或手机发热已验收。
+
+**已取得的选型证据：** 用户认可[六男声试听](../app/build/outputs/现成男声试听-20261022)中的C（SSB1020／SID30）和F（SSB0863／SID151）。同M1 Pro、sherpa1.13.8、两线程、50字输入，三轮交替初筛显示C/F同文热运行CPU较ZipVoice三步完整参考减少71.5%／73.2%；条件、归一指标及限制由[研究第15节](superpowers/specs/2026-10-21-offline-tts-landscape.md#15-10月22日cf认可与本机计算成本初筛)和[原始结果](../app/build/outputs/tts-cost-20261022/README.md)维护。样音用人工拼音，性能测试用固定小词典；结果支持投入候选，不是完整前端或手机节电／温降结论。这是10月22日C/F接入前的选型证据，不作为SSB1448的计算成本结论；11月10日新增174声机器筛选与客户试听选择见页首，仍未开展新的手机温耗验证。
+
+**声音筛选历史：** 10月22日的C不是此前公开样音C「超文」。超文曾获用户初步认可，随后朋友反馈“油腻、咯痰”，用户确认原速也明显，故暂不定选；不据此归因于倍速、发热或否定所有Piper声音。[历史判断](superpowers/specs/2026-10-21-offline-tts-landscape.md#12-超文原速喉音反馈与后续筛选)及[已保存的超文录音](../app/build/outputs/超文试听-20261021)保留。用户嫌卡的本机试听HTTP服务保持停止，临时浏览器页已关闭；网页卡顿不构成Piper推理性能证据。旧Kokoro、先前未选用的fanchen-wnj及撤回的ZipVoice配置未加入10月22日候选；该历史范围不限制11月11日按用户要求重新研究声音，当前产品后端仍为Piper。
 
 **10月16日主要修复已形成候选交付，尚未全部结项。** 按[体验稳定性计划](superpowers/plans/2026-10-16-app-experience-stability.md)完成分页取整、章节格式、时间回拨后阅读进度、主题无障碍状态及极短首段衔接修复。347项JVM、118个不同设备案例最终通过，构建与lint无错误；正式入口覆盖升级、恢复、实际音轨及15分钟定时播放。用户已核听两种速度固定样本和长听摘录，均反馈没有明显问题；这些限定窗口不覆盖10月21日的新实际反馈。仍保留一次未定位的0.923秒听书交接异常（[BUG-066](knowledge/bugs/BUG-2026-066-intermittent-audio-handoff-delay.json)）；新增日志下15分钟及同文复测未重现，不能据此关闭，也不能把听书B项整体写为通过。原用户原书的偶发截字／切章现场及真机温耗仍有验证边界。
 
@@ -55,7 +91,7 @@
 1. **先把纯看书做稳。** 重点是翻页/滚动时文字跳动或闪烁、标题和章节切分、显示控件、卡顿及其他实际阅读问题。需要代理主动检查完整使用过程，不能依赖用户遇到一个再报告修一个，也要减少修复引起的反复返工。
 2. **再解决听小说。** 包括真正可用的男声音色与可靠的听书体验。应复用第一阶段形成的文本、定位、翻页/滚动和显示能力，避免给听书重新写一套页面操作。
 
-用户愿意补充小说样本，但需要代理先说明缺什么、怎么用，并高效利用。上述两阶段已有交付成果，9月22日替换为单一雷军音源并重做听书入口与面板。10月22日用户批准Piper替换，当前代码已接入C/F双声，正在完成验收；声音来源约束继续适用，见下文。
+用户愿意补充小说样本，但需要代理先说明缺什么、怎么用，并高效利用。上述两阶段已有交付成果，9月22日替换为单一雷军音源并重做听书入口与面板。10月22日用户批准Piper替换，当时接入C/F双声并完成模拟器客观候选验收；11月10日按客户试听反馈及用户要求改为单一SSB1448。10月24日符号与停顿优化及各阶段验证见页首，声音来源约束见下文。
 
 ## 已有功能与交互
 
@@ -81,7 +117,7 @@
 | 听书时翻页/滚动 | 普通浏览暂时停止跟随约10秒后追上；明确目录/章节按钮及手动分页跨章停止听书 | 自动跟读、通知定位和会话恢复跨章不会误当手动翻章而停止 |
 | 听书时长按正文 | 从按下处之后的可读位置重新开始，保留定时余额 | 与点击/滑动手势共存，需动态检查冲突 |
 | 后台听书 | Piper沿用前台媒体服务、通知/锁屏控制、音频焦点、耳机断开暂停和定时；自定义“停止”与标准停止、通知入口共用结束路径 | Piper受影响设备回归及C／1.45×模拟器15分钟熄屏跨章、定时停止通过；实际播放中结束进程后重开不擅播、保留已确认位置。主观听感与手机表现另验 |
-| 听书设置 | 顺序为定时→语速→音色→更多选项；不定时、15/30/60分钟直接可选，90/120分钟在“更多”中；可选“C · SSB1020”和“F · SSB0863”，音调置于更多选项 | C默认，旧／空／未知音色在内存中归一为C，有效C/F写入后重载保留；读取不改写其他数据。设置自动保存，当前单元保留参数，下一单元使用新音色／语速／音调；重复选择不追加更新。界面未增加试听按钮 |
+| 听书设置 | 顺序为定时→语速→音色→更多选项；不定时、15/30/60分钟直接可选，90/120分钟在“更多”中；仅显示已选中的“SSB1448”，音调置于更多选项 | SSB1448为唯一默认音色，旧C/F、其他旧值、空值及未知音色在内存中归一到它；读取不改写其他数据。设置自动保存，当前单元保留参数，下一单元使用新语速／音调；重复点击唯一音色不追加更新或启动播放。界面未增加试听按钮 |
 | 调整语速 | 可选0.85×、1×、1.3×、1.45×、2×，标签对应实际数值；旧1.15设置读取为1× | Piper固定自然1×合成，由AudioTrack应用播放速度和独立音调；当前单元保留开始时参数，自然音频不因换播放速度失效。两线程是当前配置，Piper正式2×控制及缓存复用回归已通过；1.45×模拟器长听结果不外推持续2×或手机表现 |
 | 返回 | 系统返回先关闭目录、阅读设置或听书面板，否则保存后回书架；顶栏返回直接保存后回书架 | 两个退出入口共用保存路径，后台停止也保存确认位置 |
 | 在线书源 | 书架已收起未开放的在线书源入口；旧说明页代码仍保留 | 未接入书源系统，不扩展本轮范围 |
@@ -106,14 +142,14 @@ flowchart TD
     H --> I[进度保存与恢复]
     F --> J[朗读控制器 + 前台服务]
     J --> K[正式分段 + 中文读法规范化与覆盖检查]
-    K --> M[Piper双声自然合成 → AudioTrack倍速播放]
+    K --> M[Piper SSB1448自然合成 → AudioTrack倍速播放]
     J --> L[独立听书进度]
     J --> F
 ```
 
 主要入口：
 
-- [StoryApplication.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/StoryApplication.kt)：共享后台初始化、进度写入协调、朗读控制器与音色目录预载；展示C/F目录不加载声学模型。
+- [StoryApplication.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/StoryApplication.kt)：共享后台初始化、进度写入协调、朗读控制器与音色目录预载；展示SSB1448目录不加载声学模型。
 - [StoryApp.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/app/StoryApp.kt)：三个页面、初始化状态、共同导入入口及错误反馈、跨书时停止听书。
 - [ImportCoordinator.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/data/book/ImportCoordinator.kt)：共同导入流程。
 - [ChapterParser.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/data/book/ChapterParser.kt)：章节解析流水线。
@@ -126,8 +162,8 @@ flowchart TD
 - [ReaderSettingsStore.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/data/reader/ReaderSettingsStore.kt)：设置校验、内存快照和后台原子保存。
 - [ReaderControls.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/ReaderControls.kt)维护覆盖式控制、听书入口与紧凑条；[ReaderSettingsSheet.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/ReaderSettingsSheet.kt)只承载阅读设置，[ReaderTtsSettingsSheet.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/ReaderTtsSettingsSheet.kt)承载独立听书面板；[ReaderTtsSpeechRates.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/core/model/ReaderTtsSpeechRates.kt)统一语速选项、标签及旧值迁移。
 - [ReaderTtsService.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsService.kt)：有限章节队列、媒体会话、定时、音频焦点与恢复；[OfflineReaderTtsEngine.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/OfflineReaderTtsEngine.kt)负责共享Piper模型初始化、按SID自然语速合成与AudioTrack播放；[ListeningProgressStore.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/data/reader/ListeningProgressStore.kt)独立保存听书检查点。当前后端不并存ZipVoice或Kokoro备用。
-- [ReaderBundledVoices.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/core/model/ReaderBundledVoices.kt)：统一C/F标识、显示名、SID及旧值回落；设置、面板与引擎共用该目录。
-- [ReaderTtsSegmenter.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsSegmenter.kt)与[ReaderTtsLexicalTokens.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsLexicalTokens.kt)：分段、数字／型号语境和原文范围；[ReaderTtsChineseNumberNormalizer.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseNumberNormalizer.kt)按语境展开数字，[ReaderTtsChineseFrontend.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseFrontend.kt)规范化字母与标点并检查整段覆盖；[ReaderTtsAudioPreparation.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsAudioPreparation.kt)管理最多两段预取及含读法提示的缓存身份。
+- [ReaderBundledVoices.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/core/model/ReaderBundledVoices.kt)：统一SSB1448标识、显示名、SID及旧C/F等值回落；设置、面板与引擎共用该目录。
+- [ReaderTtsSegmenter.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsSegmenter.kt)与[ReaderTtsLexicalTokens.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsLexicalTokens.kt)：分段、数字／型号语境和原文范围；[ReaderTtsChineseNumberNormalizer.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseNumberNormalizer.kt)按语境展开数字，[ReaderTtsChineseFrontend.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseFrontend.kt)解释符号、保留停顿并局部降级未知内容；[ReaderTtsAudioPreparation.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsAudioPreparation.kt)管理最多两段预取及含读法提示的缓存身份。
 
 值得保留的基础是：两种阅读模式共用“章节 + 字符位置”，不把易变的页码当真实进度；原始 TXT 留在应用私有目录；朗读控制器不依附单个页面；章节切片保存准确的正文范围。
 
@@ -161,7 +197,7 @@ flowchart TD
 
 启动只恢复索引、目录、源文件登记、设置和进度，不读取整架正文。正文首次访问按书读取，最多缓存两本，同书并发访问共用一次加载，文件 IO 不占用仓库全局锁。分页只准备当前章节窗口；滚动模式仍为当前书准备章节正文。听书只保留当前章和最多下一章的短句队列，当前播放期间串行准备最多后两短句音频，不提前生成全书。
 
-听书新开会话时，若首段实际播放不足2秒且下一段字数超过两倍，会先准备好下一段再发声，避免极短开头播完就等待长段生成；普通首段不增加等待。Piper仍保留该策略及两段预取窗口，暂停／停止可取消准备，尚未依据新引擎数据调整等待规则。10月16日ZipVoice的5字→40字正式冷启动衔接空档曾从约2.85秒降到0.315秒，代价是首次发声前增加下一段准备时间；这是旧引擎窗口，不代表Piper首声或连续性结果，见 [BUG-2026-063](knowledge/bugs/BUG-2026-063-short-initial-speech-starves-next-segment.json)。
+听书新开会话时，若首段实际播放不足2秒且下一段字数超过两倍，会先准备好下一段再发声，避免极短开头播完就等待长段生成；普通首段不增加等待。Piper仍保留这一启动阈值；10月24日已改为查找真正可发声的后继，纯符号不参与时长或占据两段预取窗口。暂停／停止可取消准备。10月16日ZipVoice的5字→40字正式冷启动衔接空档曾从约2.85秒降到0.315秒，代价是首次发声前增加下一段准备时间；这是旧引擎窗口，不代表Piper首声或连续性结果，见 [BUG-2026-063](knowledge/bugs/BUG-2026-063-short-initial-speech-starves-next-segment.json)。
 
 导入与重载继续使用原 TXT 和既有章节偏移，不自动重切旧书。目录读取兼容标题内的 TAB，并检查章节数量、序号和范围；坏书单独报告。hydrate 只恢复内存，不重写磁盘。目录、设置和进度通过临时文件原子替换，新导入最后提交元数据，失败不会留下可打开的半本书。
 
@@ -179,25 +215,27 @@ flowchart TD
 
 用户进一步明确这是个人自用App，功能和使用体验优先，普通实现取舍由代理自主决定，不把未来公开分发的许可流程或无关要求设成当前卡点。来源和版本保留必要记录。
 
-**当前离线TTS实现（10月22日开发完成，主观验收待补）：** 沿用sherpa-onnx 1.13.8，单一Piper AISHELL-3模型、一个实例、CPU两线程，C/F通过SID切换，不使用参考录音或训练新音色。C为SSB1020／SID30，标识`piper:aishell3:ssb1020`；F为SSB0863／SID151，标识`piper:aishell3:ssb0863`。界面只开放这两个声音，共享权重仍是174说话人模型。旧雷军、系统、Kokoro、空值及无效标识统一回落到C；有效C/F随设置保存，读取旧值只在内存中解析，不清书籍、位置或其他设置。资源来源、许可、固定摘要和准备入口统一由[离线声音依赖](knowledge/offline-voice-dependencies.md)维护，不在本页复制摘要。
+**当前离线TTS实现（11月10日）：** 沿用sherpa-onnx 1.13.8，单一Piper AISHELL-3模型、一个实例、CPU两线程，只开放SSB1448／SID127，默认及持久化标识为`piper:aishell3:ssb1448`。运行时不使用参考录音或训练新音色，底层权重仍含174说话人。旧C/F、雷军、系统、Kokoro、空值及无效标识统一回落到SSB1448；新标识随设置保存，读取旧值只在内存中解析，不清书籍、位置或其他设置。资源来源、许可、固定摘要和准备入口统一由[离线声音依赖](knowledge/offline-voice-dependencies.md)维护，不在本页复制摘要。
 
-**中文与分段：** 手机使用完整静态中文词典查表，不加载G2PW神经网络；应用先规范化数字、字母和标点，再逐字检查是否有合法读音。英文统一小写并以空格分开相邻字母，交给明确的字母名称词条；可读字符仍未覆盖时整段失败，不先播放已知前缀。中点`·`沿用装饰符处理：姓名间保留带原文映射的空格，只含装饰且无可读字的片段不形成语音单元；对应真实小说停读已窄修并复验，见[BUG-067](knowledge/bugs/BUG-2026-067-piper-middle-dot-blocks-narration.json)。数字与分段共享词法分类，保留负号、型号连接符、日期、时间及分隔数字的语境；电话号码等有明确标签时逐位读，普通数量保留数量读法。正常组合尽量不在内部切断，超长组合及组合内部起读携带当前片段的读法提示，不回读起点之前的文字。正式服务仍显式采用**每段最多40个Unicode字符**，通用分段器默认上限为80；计划中的80不是已将正式服务段长调大。本轮保留原队列长度，实际数字边界验证按服务40字符安排。分段范围、回调映射与持久化位置仍使用原文UTF-16偏移，不改TXT或存储格式。
+**中文与分段：** 使用完整静态中文词典，不加载G2PW神经网络。数字、日期、号码与型号先识别语境，正式分段采用Android ICU词边界及字符组合边界，目标40、正常上限80原文码点，优先保留80内完整自然句；过长依次选标点、词边界及完整字符组合。数字型号保护及内部起读提示保留，不回读整词开头。英文统一小写、逐字母读名称；已知符号可靠转写，其余未覆盖内容局部略过并保留分隔，例如`按#键`读“按井号键”。明确标题/整行装饰按原文行语境处理，中途恢复不重新误判为标题。原文、回调映射与持久化仍用UTF-16偏移，不改TXT或存储格式。
 
-**数字范围与兜底：** `~`、`～`、`〜`两侧为整数或小数数量（可带正负号）时，按范围读作“到”；允许水平空白，不跨行拼成范围。共享词法保护正式40字／通用80字切点，小上限、超长组合和内部起读保留源映射与范围读法。`X~100`及`2%~3%`不判作数量范围，保留“波浪号”兜底，不擅自扩大为百分比范围。此窄修已通过回归及原失败正文正式实播，见[BUG-068](knowledge/bugs/BUG-2026-068-piper-number-range-blocks-narration.json)；不等于任意全书符号均已验收。
+**数字范围与兜底：** `~`、`～`、`〜`两侧为整数或小数数量（可带正负号）时，按范围读作“到”；允许水平空白，不跨行拼成范围。共享词法保护目标40／上限80的切点，小上限、超长组合和内部起读保留源映射与范围读法。`X~100`及`2%~3%`不判作数量范围，保留“波浪号”兜底，不擅自扩大为百分比范围。此窄修已通过回归及原失败正文正式实播，见[BUG-068](knowledge/bugs/BUG-2026-068-piper-number-range-blocks-narration.json)；不等于任意全书符号均已验收。
 
-**自然音频与缓存：** Piper按自然1×生成22.05kHz单声道音频，AudioTrack再应用用户语速及独立音调。最多两段预取串行生成，缓存身份包含正文、数字读法提示及音色，避免型号尾部和数量相同字符串误用声音；引擎始终以自然合成速度请求缓存，换播放速度不重算同一份PCM。当前已取用单元保留启动时的参数快照，换声更新未来窗口，过时任务取消或丢弃。暂停换声不主动发声，底层临时试听保留正文暂停位置并在结束时恢复正文设置；界面本轮只增加C/F选择，没有增加试听按钮。这些控制行为的受影响设备回归已通过，实际声音另以正式播放录音验收。
+**自然音频、停顿与缓存：** Piper按自然1×生成22.05kHz单声道PCM，`silenceScale=1`取消全局压缩。前端把弱停顿、分句、句末、段落保留为语义小句，按native实际接受的标点生成，再仅调整连续首尾低电平并拼接，完整保留内部波形。实际参数及音轨依据见[执行记录](superpowers/plans/2026-10-24-listening-symbols-and-pauses.md)。连续会话复用AudioTrack，累计帧确认真实播放；语速和音调在下一段生效。最多两个可播放段串行预取，纯符号不占槽、不驱逐已准备正文；11月9日起后继只等待独立完成信号，不引用前驱音频任务，防止已播PCM沿任务链继续常驻；缓存身份含正文、数字提示、边界、装饰语境和音色，播放调速不重算自然PCM。当前段保留启动参数，换声更新未来窗口；暂停换声不主动发声。
 
-**失败与资源边界：** 未覆盖文字、生成异常、空音频或不匹配的采样率走既有失败／重试通道；未来预取失败保存在结果中，消费到该段时才报告。实际播放完成才确认段尾，停止或旧任务失效后不能再播放或写入完成进度。开发机准备脚本校验输入、暂存转换输出、成功后发布Piper四份资源，并备份后移出本脚本管理的旧ZipVoice/Kokoro打包assets；不删除原始下载、试听或回退APK。手机仅在新模型成功初始化后尝试清理旧专属`offline-voice/zipvoice-distill-int8-v1`目录，不碰书籍、设置、两类进度或其他版本目录；模拟器覆盖回退已确认旧APK从自身assets重建该目录并完成播放，往返过程保留新增进度与非音色设置。当前源码已移除ZipVoice参考文字／声音、专属生成参数及Vocos接线；沿用AAR中的其他引擎支持代码未另行裁剪。
+**消费、进度与失败：** 没有可发声词元返回`NoSpeech/Skipped`，不调用合成、不建轨、不伪造开始事件；只有消费方通过会话/暂停校验才推进原文位置。预取和扫描不确认进度；空章节保留实际扫描终点，全空书正常完成。可读正文实际播完先同步确认位置，再由应用生命周期串行写入，下一段不等待磁盘；按会话和提交顺序防旧结果覆盖新起点，暂停/停止/完成保留必要落盘。异常退出最多重读未落盘的已播范围，不跳未播正文。有效正文的生成异常、空PCM、采样率或输出故障仍明确暂停，未来预取故障消费到该段才报告。
+
+**资源边界：** 开发机准备脚本校验和发布Piper四份资源，保留原始下载、试听与回退APK。手机仅在新模型成功初始化后尝试清理旧专属`offline-voice/zipvoice-distill-int8-v1`目录，不碰书籍、设置、两类进度及其他版本目录。10月22日模拟器覆盖回退已确认旧APK重建依赖并播放，新进度和非音色设置保留；本轮资源身份未变。后端不并存ZipVoice或Kokoro，AAR内其他支持代码未另行裁剪。
 
 **替换前的历史基线：** ZipVoice-Distill INT8／四线程／3步＋官方`leijun-1`完整6.057秒参考曾是10月16日交付配置，单一音色为`zipvoice:leijun`；9月23日短参考已撤回。其原生倍速截短问题、自然1×后播放调速的历史处理、模型／参考的来源与许可保存在[依赖页历史记录](knowledge/offline-voice-dependencies.md#历史zipvoice基线与回退资料)。APK身份及旧验证见页首与下文；这些旧资源不作为Piper候选中的备用引擎。
 
-验收边界继续适用：播放状态和回调不能证明实际出声，合成音频不能单独证明扬声器播放。Piper已有正式音轨及C的15分钟客观连续性证据，但两声主观听感、F原速0.612秒交接停顿和手机温耗仍待判定；不能将限定正文窗口推广为任意文本准确性。历史Kokoro、ZipVoice的核听反馈不能代替Piper声音验收；BUG-062、BUG-066继续开放。
+验收边界继续适用：播放状态和回调不能证明实际出声，合成音频不能单独证明输出播放。10月24日已有F／1.3×、F／1×、C／1.45×实际输出的标点对照与未参与调参正文，具体窗口与当轮长测见[10月24日执行记录](superpowers/plans/2026-10-24-listening-symbols-and-pauses.md)。该阶段用户主观听感后补且不阻塞当轮交付；11月11日用户已否定SSB1448与参考的相似听感，新一轮机器筛选不代替用户认可，手机长听及温耗尚未验证；不能把限定正文推广为任意文本准确性。历史F原速0.612秒交接事件未被新窗口追溯解释，BUG-062、BUG-066继续开放。
 
 用户要求目标执行由代理自行安排推进节奏，关键过程落文档并按需要配图，留下维护所需的决定、实现关系和证据，避免堆积日志。面向用户说明怎么做、做到什么程度、哪些尚未验证或仍需研究，不要求用户先理解Android技术；稳定规则见[协作约定的文档维护](knowledge/agent-operating-agreements.md#文档维护)。[9月20日听书实施计划](superpowers/plans/2026-09-20-offline-listening.md)已按当时范围收口，用户曾明确30分钟真机熄屏不作为当轮卡点；这项历史范围不覆盖10月22日新批准的模拟器验收与真机后补安排。
 
 ## 当前验证结果与证据边界
 
-**10月22日Piper当前证据：** 最新代码`56a17a6`已提交推送，包含此前`484ec30`核心接入、`68972ce`中点窄修及数字范围修复。392项JVM零失败、41项受影响设备回归及debug／设备测试APK构建、lint结果继续有效，未因交付整理重复运行。范围改动另有13项长期回归与正式实播证据。首装断网正常导入新正文并冷启动发声已验证。C/F四份固定录音、原C约9分钟与F约6分钟长样本的用户反馈均未收到；最新C长听摘录和F原速0.612秒交接短片已提供核听，不能先判主观通过或将该停顿解释为纯自然停顿。
+**10月22日Piper历史交付证据：** 最新代码`56a17a6`已提交推送，包含此前`484ec30`核心接入、`68972ce`中点窄修及数字范围修复。392项JVM零失败、41项受影响设备回归及debug／设备测试APK构建、lint结果继续有效，未因交付整理重复运行。范围改动另有13项长期回归与正式实播证据。首装断网正常导入新正文并冷启动发声已验证。C/F四份固定录音、原C约9分钟与F约6分钟长样本的用户反馈均未收到；最新C长听摘录和F原速0.612秒交接短片已提供核听，不能先判主观通过或将该停顿解释为纯自然停顿。
 
 F的原约6分钟真实小说录音已播92段至章1／offset3254，故障前窗口未检出≥0.6秒内部低电平；随后因中点整段失败，不能作为跨章或长听通过，已播单元的生成统计也不代表完整成本。原录音保留。窄修后同书F／1.45×正式入口复验已播完原失败章尾并保存3289，再自然进入章2；新实播窗口无≥0.6秒内部低电平，尚未主观核听。具体位置、时间和音轨见[中点停读修复记录](superpowers/plans/2026-10-22-piper-listening-replacement.md#真实小说中点停读窄修)。
 
