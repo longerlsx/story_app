@@ -67,7 +67,7 @@
 | 项目 | 身份 |
 | --- | --- |
 | 四步完整参考历史tag | `tts-thermal-baseline-20260922-4steps-full-reference`，annotated tag，指向 `ac83a5c89a11ee6426cf2c751a057b6b2990b8d4`；该提交的 `app/src/main` 与9月22日问题版本 `55b385a` 相同。**不含后续两字缩进或任何温耗候选改动。** |
-| 原问题APK | 本机 `app/build/outputs/zipvoice-upgrade/daliamao-reader-debug-20260922.apk`，SHA256 `f65e016f24fb8f0b7c82a9d8c65a1594e3228f23ea0597dc19e995f3bbcaba78`，原件仍保留 |
+| 原问题APK | 本机 `app/build/outputs/zipvoice-upgrade/daliamao-reader-debug-20260922.apk`，SHA256 `f65e016f24fb8f0b7c82a9d8c65a1594e3228f23ea0597dc19e995f3bbcaba78`，本机原件已于11月30日清理 |
 | 独立缩进提交 | `65aa9d9`：显示及测量使用两字宽首行缩进，续行／跨页续段顶格，标题不缩进，源文本及持久偏移不变 |
 | 最终生产代码提交 | `0c009cb`：四线程、三步、原参考前1.930秒及匹配首句文字；初始化只裁一次输入，完整WAV仍在APK，未改变分段、预备数、生命周期或播放倍率 |
 | 试用APK | daliamao-reader-3steps-shortref-indent-20260923.apk（安装包已于2026-11-16清理），226,171,975字节（约215.7MiB），ARM64，debug；`com.longerlsx.storyapp`，versionCode 1／versionName 0.1.0 |

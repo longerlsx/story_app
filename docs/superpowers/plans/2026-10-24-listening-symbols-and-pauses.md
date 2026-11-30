@@ -121,7 +121,7 @@
 
 最后完整段为章2／1393–1418；1418–1446只开始播放，被定时中止，没有playEnd或progressConfirmed。timerStopped读取的保存位置仍为章2／1418。停止后的间隔落盘稳定性及异常进程恢复由前述正常入口窗口验证，不把长测的数据清理当作恢复证据。
 
-交付文件：`app/build/outputs/listening-symbols-20261024/daliamao-listening-symbols-20261024-arm64.apk`，136,764,281字节，SHA256 `995842e21bfd5a23e4fee6f64559fb99dbb9f4699240f0c52294bf941ce84fd4`。包名、versionCode1／versionName0.1.0及debug签名与旧Piper兼容；四份模型／词典资源摘要未变。源码为HEAD `a5e8047`加本轮未提交改动，263项源码／资源／构建配置的清单全部匹配；清单摘要`457b7a96ab6cfc32e0ad7017588fe75d075d5e0d272847c0da1a6f20213b8ae4`。证书、资源身份、已完成测试及证据目录见同目录README；旧Piper回退包继续保留，未执行Git提交或推送。
+交付文件：`app/build/outputs/listening-symbols-20261024/daliamao-listening-symbols-20261024-arm64.apk`，136,764,281字节，SHA256 `995842e21bfd5a23e4fee6f64559fb99dbb9f4699240f0c52294bf941ce84fd4`。包名、versionCode1／versionName0.1.0及debug签名与旧Piper兼容；四份模型／词典资源摘要未变。源码为HEAD `a5e8047`加本轮未提交改动，263项源码／资源／构建配置的清单全部匹配；清单摘要`457b7a96ab6cfc32e0ad7017588fe75d075d5e0d272847c0da1a6f20213b8ae4`。证书、资源身份、已完成测试及证据目录见同目录README；旧Piper回退包当时保留，本机安装包于11月30日清理，未执行Git提交或推送。
 
 完成范围：437项JVM、九本TXT文本预检、受影响设备控制与真实ICU／Piper回归、同文及保留正文实录、最终十五分钟熄屏跨章定时、覆盖升级、断网新合成及进程恢复。构建与lint通过，lint有14个既有警告和2个提示、无错误。独立方案和实现审查已完成并落实实质发现，不再扩展验收矩阵。
 
