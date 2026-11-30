@@ -2,7 +2,7 @@
   "id": "BUG-2026-072",
   "title": "MNN High decoder misses audio supply deadlines at short-to-long boundaries",
   "status": "resolved",
-  "symptom": "The first Ayato MNN trial APK was reported to pause between segments while waiting for synthesis. The same kind of supply gap was reproduced on the ARM64 API34 emulator at sustained 2x: two of nineteen transitions completed successor synthesis 532ms and 682ms after preceding playback drained. The reporting phone and rate have not yet been confirmed.",
+  "symptom": "The first Ayato MNN trial APK was reported to pause between segments while waiting for synthesis. The same kind of supply gap was reproduced on the ARM64 API34 emulator at sustained 2x: two of nineteen transitions completed successor synthesis 532ms and 682ms after preceding playback drained. On 2026-11-14 the user confirmed Xiaomi 15 Ultra at 1.45x and reported that the optimized trial still pauses for about 1–2 seconds at transitions with a preparation label. This later phone symptom is not yet localized and must not be called fixed by the emulator result.",
   "root_cause": "The existing Service correctly starts preparation during current playback and preserves a bounded two-segment window. At short-to-long transitions, the time covered by that window was insufficient for the longer successor with the all-High MNN decoder configuration. The previous 2x test consumed an already-generated second segment, so it did not exercise sustained 2x production. This identifies the reproduced supply deficit; it does not establish every phone pause has this cause.",
   "fix": [
     "Keep BERT, encoder and duration prediction on their shared persistent High runtime; run reverse Flow plus decoder on a separate persistent Low runtime, retaining two CPU threads per active stage, the same models/SID/noise/text boundaries and cancellation checks. On supported ARM82 hardware, MNN selects its FP16 path for Low.",
@@ -11,6 +11,7 @@
   ],
   "evidence": [
     "Same-emulator High baseline failed with max synthesis lateness 682ms; optimized final APK passed with all nineteen successors ready in advance, max callback-observed handoff 89ms. Natural PCM length totals were 126949ms versus126948ms.",
+    "2026-11-14 follow-up on the same e98ee4 APK, API34 ARM64 emulator at the reported 1.45x: all nineteen successors ready, max callback-observed handoff111ms. Actual scrcpy PCM capture contains no internal low-level interval >=0.8s at -40dB across its87.36s speech span. The phone is not connected, so this is a non-reproduction, not a phone repair. Code review found that STARTING is unconditionally shown at every segment and that audio callbacks await Main; neither proves the phone's delay cause.",
     "Whole-app 20-segment sums: generation wall time46279→25416ms, process cumulativeCPU90354→49358ms. These are one paired emulator run, not phone power or a population benchmark.",
     "Independent native experiment, same two inputs/threads/seed and first warmup plus three measured pairs: median total wall3425.784→1782.282ms, CPU6730.379→3499.381ms; peakRSS836.465→708MiB. All eight output frame lengths matched. Long-wave correlation0.99626 and RMSE0.00977 establish numerical proximity, not losslessness.",
     "Artifact, raw logs and controlled audio: app/build/outputs/ayato-continuous-20261113/README.md. Final APK SHA256 e98ee4bbc9f2b7997f645bd85b52e71ea440c8971f31d9538c26ba332a77668e."
@@ -18,7 +19,7 @@
   "failed_attempts": [
     "Setting the entire MNN chain to Low caused non-finite Encoder x output on the first sample; native validation rejected it before duration/decode. Do not present all-Low as a usable optimization or assume FP16 is universally lossless."
   ],
-  "impact": "The reproduced continuous2x supply gap is fixed in the tested emulator scenario. Hardware-specific throughput, long listening, heat and the reporting user’s exact phone/rate remain unverified; this record does not close historical ready-PCM handoff anomaly BUG-2026-066.",
+  "impact": "Resolved status is limited to the reproduced High-decoder continuous2x supply deficit on the emulator. The user's Xiaomi 15 Ultra/1.45x continuity problem remains open after the Low-decoder trial. Actual phone logs are still needed to distinguish synthesis lateness, ready-PCM handoff and within-segment output stalls. This record does not close historical ready-PCM handoff anomaly BUG-2026-066.",
   "tags": [
     "android",
     "tts",
@@ -29,5 +30,5 @@
   ],
   "confidence": 0.95,
   "created_at": "2026-11-13",
-  "updated_at": "2026-11-13"
+  "updated_at": "2026-11-14"
 }

@@ -150,6 +150,7 @@ class ReaderOfflineListeningTest {
                 "maxSynthesisLateMs=$maxLate maxObservedHandoffMs=$maxHandoff " +
                 "readyMaxObservedHandoffMs=$readyHandoff lateMaxObservedHandoffMs=$lateHandoff")
             assertTrue("Continuous synthesis missed its playback deadline by $maxLate ms; limit=200 ms", maxLate <= 200)
+            assertTrue("Already prepared PCM took $readyHandoff ms to hand off; limit=200 ms", readyHandoff <= 200)
             assertEquals(null, controller.localErrorMessage)
         }
     }
