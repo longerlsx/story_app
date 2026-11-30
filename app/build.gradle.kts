@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.longerlsx.storyapp"
     compileSdk = 36
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "com.longerlsx.storyapp"
@@ -13,6 +14,8 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "0.1.0"
+
+        externalNativeBuild.cmake.arguments += "-DANDROID_STL=c++_static"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -36,7 +39,14 @@ android {
         compose = true
     }
 
-    sourceSets.getByName("main").assets.srcDir(rootProject.file(".local-tts/assets"))
+    sourceSets.getByName("main").assets.srcDir(rootProject.file(".local-tts/ayato/assets"))
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     // Both target phones and the local acceptance emulator use ARM64.
     defaultConfig.ndk.abiFilters += "arm64-v8a"
@@ -49,7 +59,6 @@ android {
 }
 
 dependencies {
-    implementation(files(rootProject.file(".local-tts/runtime/sherpa-onnx-1.13.8.aar")))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

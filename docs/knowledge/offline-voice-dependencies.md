@@ -2,9 +2,44 @@
 
 本页维护当前接入的语音资源、前端契约、固定摘要和准备入口。产品功能与验收结论由[当前状态](../current-state.md)维护；选型和历史样音见[10月21日调查第14、15节](../superpowers/specs/2026-10-21-offline-tts-landscape.md#14-10月22日现成piper六男声同文试听)，替换范围见[10月22日讨论](../superpowers/specs/2026-10-22-piper-listening-replacement.md)。
 
+## 当前接入：神里绫人＋蒸馏 BERT／MNN（2026-11-13）
+
+用户已授权替换并打包试用。当前唯一选项为 **神里绫人／SID7**，持久化名称 `mnn:guetlzy:ayato`。旧 Piper／SSB1448 等名称通过现有设置读取回退到此声音，其他偏好与阅读进度保持原格式。
+
+运行链：原文分段及符号数字规范化 → 同源 pypinyin 字/词读音表、cppjieba 分词和 BV2 1.1.1 变调 → 蒸馏中文 BERT → enc → duration → reverse Flow＋decode → 44,100Hz 单声道 PCM → 原有停顿处理与 AudioTrack 倍速/音调。
+
+| 配置 | 当前值 |
+| --- | --- |
+| 声学模型 | guetLzy/Bert-vits2 `G_114000.pth`，HF修订 `3f036204bd5a1daa902bf0d2d0b6bbedb420bff4`；SID7；官方BV2 1.1.1代码 `f046571ad63592c0b424e40a429e34182ca41357`，Flow4层 |
+| 蒸馏BERT | Voine v2.0.0 APK中文模型，token级 `[1,N,1024]`，按 word2ph 扩展；不添加 Voine2.3 特征归一化 |
+| 精度 | 声学FP32存储；蒸馏BERT为FP16存储；MNN CPU `Precision_High`、两线程、持久共享RuntimeManager |
+| 模型输入 | 112音素、中文language ID **0**、tone offset 0、blank0、中文BERT1024／日文零特征768；SID7 |
+| 合成 | noise0.6，noiseW0.8，SDP0.2，length1；自然速生成后在播放端变速 |
+| 原生依赖 | MNN3.5，代码 `8d9f6131ac3ea61cde7e1d0edab52f56c7420926`；cppjieba `340de007f96d2a476fa1b2b525c2b1e4fea4b4a7`／limonp `5c82a3f17e4e0adc6a5decfe245054b0ed533d1a` |
+| 构建 | ARM64、NDK28.2.13676358、CMake3.22.1；JNI为 `libstory_mnn.so`，链接MNN与Express，16KiB对齐 |
+
+资源准备仍用 `scripts/prepare-offline-voice.sh`；该入口现仅准备 MNN。它验证桌面已经导出并确认的四个模型摘要、固定Voine原APK与运行库，生成中文读音表和安装清单。模型在 `.local-tts/audition-models/guetlzy-mnn-20261113`，原APK在 `.local-tts/audition-models/bert-vits2-mnn-20261112`；缺失时脚本明确停止，不能用别的 BV2 版本权重冒充。恢复来源及转换验证见[桌面MNN转换记录](../../app/build/outputs/ayato-mnn-cost-20261113/README.md)和[蒸馏替换记录](../../app/build/outputs/ayato-distilled-cost-20261113/README.md)。不把原版1.2GB BERT打进包。
+
+| 文件 | SHA256 |
+| --- | --- |
+| bert-distilled-voine.mnn | `756197286c18bdf78c30b1aede62b5fbf1608f7b5ae119fb24bd72374e5b987d` |
+| enc.mnn | `4a2a995d402a782e949e50fafe0bc9c15aa5b8a6e7a5b322b3359f3d11434043` |
+| duration.mnn | `ffe26a04788c627f8b0d5ec883f9bf63520a4811dd39a560ade58bc80e7e0285` |
+| decode.mnn | `2711a8051d3a7ba93e4428ea09049525301193f3042f1d4bcfee44579f72e9e7` |
+
+Gradle只收 `.local-tts/ayato/assets`。模型流式复制到私有 `offline-voice/ayato-guetlzy-v1`，逐文件校验后启用；缓存清单签名和大小一致才复用，半截资源可重试。主机历史Piper/ZipVoice缓存不删除，但不进入APK；sherpa/ORT依赖已移除。全局锁继续串行初始化、生成、释放；取消后的旧PCM不送入播放。
+
+`prepare_mnn_chinese_frontend.py` 使用既有 pypinyin0.55.0、官方BV2映射生成68,031字/词条；支持码点与字表同源。英文逐字母读中文近似名称，未知字局部略过，不承诺自然英文或所有人名正确。cppjieba与桌面Python jieba对未登录词的分词可能不同，不宣称任意文本逐项完全相同。
+
+原文仍按现有80码点上限及语义边界定位；模型调用另在字母/数字展开后按40字和ICU词边界限制工作区，末尾标点并回最后有声块，保留原停顿等级。该限制不移动原文锚点。设备测试和交付限制以[当前状态](../current-state.md)为准；桌面成本不能当手机温耗。
+
+## 历史资源与契约：2026-11-10 Piper
+
+以下只保留旧包身份、读音经验及回退依据；提到的“本轮／当前”均指当时状态。旧的Piper准备代码保留为历史参考，不是当前构建入口。
+
 **2026-11-10状态：复用现有Piper资源，按用户要求将C/F替换为唯一音色SSB1448。** 本页维护资源身份及当前前端契约，当前接入和交付状态见[项目概览](../current-state.md)。10月24日符号与停顿优化的构建、实录及交付结论保留在[当轮实施记录](../superpowers/plans/2026-10-24-listening-symbols-and-pauses.md)；此前ZipVoice配置和证据保留在本页历史节。
 
-## 当前接入：一份Piper模型、唯一音色SSB1448
+### 历史Piper接入：一份模型、SSB1448
 
 使用社区 `writeAPoemForYou/piper-voices-zh-AISHELL-3` 已训练的174说话人拼音模型，复用一份权重，当前仅开放11月10日接入的SSB1448，并作为默认。用户后续否定了它与参考录音的相似听感，重新选声状态以[项目概览](../current-state.md)为准。不训练、不使用参考录音、不加载运行时G2PW，不使用在线语音服务。
 

@@ -8,3 +8,5 @@ build/
 captures/
 *.iml
 app/build/
+
+.cxx/

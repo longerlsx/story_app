@@ -61,7 +61,7 @@ class ReaderTtsSettingsExpansionTest {
             assertTrue(read != null && device.clickObjectCenter(read))
             assertTrue(device.wait(Until.hasObject(By.text("定时关闭")), 3_000))
             assertTrue(device.wait(Until.hasObject(By.desc("暂停朗读")), 3_000))
-            assertTrue(device.hasObject(By.desc("SSB1448")))
+            assertTrue(device.hasObject(By.desc("神里绫人")))
             assertFalse(device.hasObject(By.text("亮度")))
             assertFalse(device.hasObject(By.text("从当前文字开始")))
             assertFalse(device.hasObject(By.text("从章节开头开始")))
@@ -75,15 +75,15 @@ class ReaderTtsSettingsExpansionTest {
             assertTrue(device.revealReaderChrome("朗读"))
             assertTrue(device.longPressActionLabel("朗读"))
             assertTrue(device.wait(Until.hasObject(By.desc("开始朗读")), 3_000))
-            assertTrue(device.wait(Until.hasObject(voiceChoiceSelector("SSB1448").checked(true)), 3_000))
+            assertTrue(device.wait(Until.hasObject(voiceChoiceSelector("神里绫人").checked(true)), 3_000))
             val original = application.readerSettingsStore.load()
 
             assertFalse(device.hasObject(By.desc("C · SSB1020")))
             assertFalse(device.hasObject(By.desc("F · SSB0863")))
             repeat(3) {
-                val choice = device.wait(Until.findObject(voiceChoiceSelector("SSB1448")), 3_000)
+                val choice = device.wait(Until.findObject(voiceChoiceSelector("神里绫人")), 3_000)
                 assertTrue(choice != null && device.clickObjectCenter(choice))
-                assertTrue(device.wait(Until.hasObject(voiceChoiceSelector("SSB1448").checked(true)), 3_000))
+                assertTrue(device.wait(Until.hasObject(voiceChoiceSelector("神里绫人").checked(true)), 3_000))
             }
             assertTrue(device.hasObject(By.desc("开始朗读")))
             assertFalse(device.hasObject(By.desc("暂停朗读")))
@@ -99,7 +99,7 @@ class ReaderTtsSettingsExpansionTest {
             assertTrue(device.wait(Until.hasObject(By.textContains("第一章正文")), 8_000))
             assertTrue(device.revealReaderChrome("朗读"))
             assertTrue(device.longPressActionLabel("朗读"))
-            assertTrue(device.wait(Until.hasObject(voiceChoiceSelector("SSB1448").checked(true)), 3_000))
+            assertTrue(device.wait(Until.hasObject(voiceChoiceSelector("神里绫人").checked(true)), 3_000))
             assertTrue(device.hasObject(By.desc("开始朗读")))
         }
     }

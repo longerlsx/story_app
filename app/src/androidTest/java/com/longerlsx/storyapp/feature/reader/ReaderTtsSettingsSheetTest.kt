@@ -67,7 +67,7 @@ class ReaderTtsSettingsSheetTest {
     @Test
     fun singleVoiceStaysSelectedAndRepeatedTapsDoNotChangeSettings() {
         val original = ReaderTtsSettings(
-            voiceName = "piper:aishell3:ssb1448", speechRate = 1.45f, pitch = 0.9f,
+            voiceName = "mnn:guetlzy:ayato", speechRate = 1.45f, pitch = 0.9f,
             timerPreset = ReaderTtsTimerPreset.Countdown(30),
         )
         var settings by mutableStateOf(original)
@@ -82,8 +82,8 @@ class ReaderTtsSettingsSheetTest {
                 )
             }
         }
-        composeRule.onNodeWithContentDescription("SSB1448").performScrollTo().assertIsSelected().performClick()
-        composeRule.onNodeWithContentDescription("SSB1448").assertIsSelected().performClick()
+        composeRule.onNodeWithContentDescription("神里绫人").performScrollTo().assertIsSelected().performClick()
+        composeRule.onNodeWithContentDescription("神里绫人").assertIsSelected().performClick()
         composeRule.onAllNodesWithText("C · SSB1020").assertCountEquals(0)
         composeRule.onAllNodesWithText("F · SSB0863").assertCountEquals(0)
         composeRule.runOnIdle {

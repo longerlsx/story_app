@@ -13,8 +13,8 @@ class ReaderTtsExternalCorpusTest {
     fun importedNovelsAlwaysAdvanceAndOnlySendSupportedSpeechToTheModel() {
         val requestedCorpus = System.getenv("STORY_TTS_CORPUS")
         val corpus = File(requestedCorpus ?: "/Users/longshengxi/Downloads/小说测试集")
-        val coverage = listOf(File("../.local-tts/assets/piper-zh-cn-aishell3-v1/supported-codepoints.txt"),
-            File(".local-tts/assets/piper-zh-cn-aishell3-v1/supported-codepoints.txt")).firstOrNull { it.isFile }
+        val coverage = listOf(File("../.local-tts/ayato/assets/ayato-guetlzy-v1/frontend/supported-codepoints.txt"),
+            File(".local-tts/ayato/assets/ayato-guetlzy-v1/frontend/supported-codepoints.txt")).firstOrNull { it.isFile }
         if (requestedCorpus != null) assertTrue("Requested corpus does not exist: $corpus", corpus.exists())
         assumeTrue("Local novels and bundled lexicon are required", corpus.exists() && coverage != null)
         val supported = requireNotNull(coverage).readLines().map { it.toInt(16) }.toSet()

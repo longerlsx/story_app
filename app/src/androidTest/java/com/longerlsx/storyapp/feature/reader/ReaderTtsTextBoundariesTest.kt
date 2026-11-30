@@ -40,7 +40,7 @@ class ReaderTtsTextBoundariesTest {
     @Test
     fun shippedCoverageAllowsSymbolsAndSkipsUnknownContentThroughTheFormalTextPath() {
         val context = ApplicationProvider.getApplicationContext<StoryApplication>()
-        val supported = context.assets.open("piper-zh-cn-aishell3-v1/supported-codepoints.txt")
+        val supported = context.assets.open("ayato-guetlzy-v1/frontend/supported-codepoints.txt")
             .bufferedReader().useLines { lines -> lines.map { it.toInt(16) }.toSet() }
         val frontend = ReaderTtsChineseFrontend(supported)
         val text = "### 标题\n按#键，温度-3℃。\n👩‍💻𰻞β\n阳光照进房间。"

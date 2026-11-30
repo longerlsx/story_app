@@ -25,6 +25,50 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ReaderOfflineVoiceTest {
     @Test
+    fun stoppingDuringNativeSynthesisThenRestartingNeverPlaysTheCancelledRequest(): Unit = runBlocking {
+        val application = ApplicationProvider.getApplicationContext<StoryApplication>()
+        application.setReaderTtsEngineFactoryForTests(null)
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val completed = CompletableDeferred<Unit>()
+        val staleCallbacks = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val callback = object : ReaderTtsEngine.Callback {
+            override fun onUtteranceStarted(utteranceId: String) {
+                if (utteranceId == "cancelled") staleCallbacks += "started"
+            }
+            override fun onUtteranceRangeStart(utteranceId: String, start: Int, end: Int) = Unit
+            override fun onUtteranceCompleted(utteranceId: String) {
+                if (utteranceId == "cancelled") staleCallbacks += "completed" else completed.complete(Unit)
+            }
+            override fun onUtteranceError(utteranceId: String, message: String) {
+                if (utteranceId == "cancelled") staleCallbacks += message
+                else completed.completeExceptionally(AssertionError(message))
+            }
+        }
+        val engine = withContext(Dispatchers.Main) { application.createReaderTtsEngine(callback) }
+        try {
+            withTimeout(60_000) { engine.initialize().getOrThrow() }
+            val marker = "cancelDuringNative=${SystemClock.elapsedRealtime()}"
+            Log.i("ReaderOfflineVoiceTest", marker)
+            val text = "他推开窗看见远处的山林正在清晨明亮的阳光下面缓缓苏醒所有熟悉的景色都显得格外安静"
+            withContext(Dispatchers.Main) {
+                assertTrue(engine.speak("cancelled", ReaderTtsSegment(3, 0, text.length, text)))
+            }
+            withTimeout(30_000) {
+                while (!device.executeShellCommand("logcat -d -v brief --pid=${android.os.Process.myPid()} -s OfflineReaderTts:I ReaderOfflineVoiceTest:I")
+                        .substringAfter(marker).contains("synthesisStart chapter=3")) kotlinx.coroutines.delay(20)
+            }
+            withContext(Dispatchers.Main) {
+                engine.stop()
+                assertTrue(engine.speak("restarted", ReaderTtsSegment(4, 0, 8, "我们继续往下读。")))
+            }
+            withTimeout(60_000) { completed.await() }
+            assertTrue("Cancelled native output must not reach playback or callbacks: $staleCallbacks", staleCallbacks.isEmpty())
+        } finally {
+            withContext(Dispatchers.Main) { engine.shutdown() }
+        }
+    }
+
+    @Test
     fun preparedNaturalRateAudioPlaysAtNewDoubleSpeedWithoutResynthesis(): Unit = runBlocking {
         val application = ApplicationProvider.getApplicationContext<StoryApplication>()
         application.setReaderTtsEngineFactoryForTests(null)
@@ -183,7 +227,7 @@ class ReaderOfflineVoiceTest {
         try {
             val voices = withTimeout(60_000) { engine.initialize().getOrThrow() }
             assertEquals("The shared model exposes only the selected speaker",
-                listOf("piper:aishell3:ssb1448"), voices.map { it.name })
+                listOf("mnn:guetlzy:ayato"), voices.map { it.name })
             val text = InstrumentationRegistry.getArguments().getString("text")
                 ?: "他推开窗，看见远处的山林。今天是九月二十日，约好的时间是下午三点半。"
             val acceptedAt = SystemClock.elapsedRealtime()

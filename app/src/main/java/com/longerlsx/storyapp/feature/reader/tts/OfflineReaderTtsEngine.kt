@@ -7,11 +7,6 @@ import android.media.AudioTrack
 import android.os.SystemClock
 import android.os.Process
 import android.util.Log
-import com.k2fsa.sherpa.onnx.GenerationConfig
-import com.k2fsa.sherpa.onnx.OfflineTts
-import com.k2fsa.sherpa.onnx.OfflineTtsConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import com.longerlsx.storyapp.core.model.ReaderBundledVoices
 import com.longerlsx.storyapp.core.model.ReaderTtsSettings
 import kotlinx.coroutines.CancellationException
@@ -26,11 +21,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 
 /** Local synthesis and actual audio completion are separate boundaries. No system TTS is used. */
@@ -43,8 +38,9 @@ class OfflineReaderTtsEngine(
     private val epoch = AtomicLong()
     private val audioLock = Any()
     @Volatile private var closed = false
-    @Volatile private var model: OfflineTts? = null
+    @Volatile private var model: Long? = null
     private var frontend: ReaderTtsChineseFrontend? = null
+    private var chineseFrontend: MnnChineseFrontend? = null
     @Volatile private var settings = ReaderTtsSettings()
     private var playbackJob: Job? = null
     private var audioOutput: AudioOutput? = null
@@ -65,38 +61,35 @@ class OfflineReaderTtsEngine(
                     check(!closed) { "朗读已停止，请重新开始" }
                     if (model == null) {
                         val startedAt = SystemClock.elapsedRealtime()
-                        val supported = context.assets.open("$MODEL_DIR/supported-codepoints.txt")
-                            .bufferedReader().useLines { lines -> lines.map { it.toInt(16) }.toSet() }
-                        check(supported.isNotEmpty()) { "内置中文词典无法读取" }
+                        val manifest = context.assets.open("$MODEL_DIR/manifest.json").bufferedReader().use {
+                            JSONObject(it.readText()).getJSONArray("files")
+                        }
+                        val files = (0 until manifest.length()).map { index ->
+                            val file = manifest.getJSONObject(index)
+                            MnnReaderAssets.AssetSpec(file.getString("name"), file.getLong("size"), file.getString("sha256"))
+                        }
+                        val directory = MnnReaderAssets.install(File(context.filesDir, "offline-voice"), files) {
+                            context.assets.open("$MODEL_DIR/$it")
+                        }
                         currentCoroutineContext().ensureActive()
-                        val created = OfflineTts(
-                            assetManager = context.assets,
-                            config = OfflineTtsConfig(
-                                model = OfflineTtsModelConfig(
-                                    vits = OfflineTtsVitsModelConfig(
-                                        model = "$MODEL_DIR/model.onnx",
-                                        tokens = "$MODEL_DIR/tokens.txt",
-                                        lexicon = "$MODEL_DIR/lexicon.txt",
-                                        noiseScale = 0.333f,
-                                        noiseScaleW = 0.333f,
-                                        lengthScale = 1f,
-                                    ),
-                                    numThreads = 2,
-                                ),
-                            ),
-                        )
-                        if (closed) {
-                            created.release()
-                            throw CancellationException("Engine closed during initialization")
+                        val supported = directory.resolve("frontend/supported-codepoints.txt")
+                            .useLines { lines -> lines.map { it.toInt(16) }.toSet() }
+                        check(supported.isNotEmpty()) { "内置中文词典无法读取" }
+                        val chinese = MnnChineseFrontend(directory)
+                        val created = try { MnnReaderNative.nativeCreate(directory.absolutePath) }
+                        catch (failure: Throwable) { chinese.close(); throw failure }
+                        try {
+                            currentCoroutineContext().ensureActive()
+                            if (closed) throw CancellationException("Engine closed during initialization")
+                        } catch (failure: Throwable) {
+                            MnnReaderNative.nativeRelease(created)
+                            chinese.close()
+                            throw failure
                         }
                         frontend = ReaderTtsChineseFrontend(supported)
+                        chineseFrontend = chinese
                         model = created
-                        // The old APK can reconstruct this private dependency from its own assets.
-                        // Do not touch books, settings, progress or any other version directories.
-                        File(context.filesDir, "offline-voice/zipvoice-distill-int8-v1").let { old ->
-                            if (old.exists() && !old.deleteRecursively()) Log.w(TAG, "oldVoiceDataCleanupIncomplete")
-                        }
-                        Log.i(TAG, "model=piper-aishell3 threads=2 voices=30,151 modelReadyMs=${SystemClock.elapsedRealtime() - startedAt}")
+                        Log.i(TAG, "model=ayato-guetlzy-mnn distilledBert=true threads=2 sid=7 sampleRate=$SAMPLE_RATE modelReadyMs=${SystemClock.elapsedRealtime() - startedAt}")
                     }
                 }
             }
@@ -198,29 +191,29 @@ class OfflineReaderTtsEngine(
             val cpuStartedAt = Process.getElapsedCpuTime()
             val voice = ReaderBundledVoices.resolve(selected.voiceName)
             Log.i(TAG, "synthesisStart chapter=${segment.chapterIndex} offset=${segment.startCharOffset} end=${segment.endCharOffset} chars=${segment.spokenText.length} sid=${voice.speakerId} elapsedRealtime=$startedAt")
-            // Native already synthesizes separate sentences at these punctuation boundaries.
-            // Keeping those PCM boundaries lets us adjust only their edges, never guess inside speech.
-            val parts = preparedSpeech.units.mapIndexed { index, unit ->
-                jobContext.ensureActive()
-                val generated = readyModel.generateWithConfigAndCallback(
-                    text = unit.text,
-                    config = GenerationConfig(sid = voice.speakerId, speed = 1f, silenceScale = 1f),
-                    // JNI requires invoke(float[]) -> Integer rather than an indy bridge.
-                    callback = object : (FloatArray) -> Int {
-                        override fun invoke(samples: FloatArray): Int = if (!closed && jobContext.isActive) 1 else 0
-                    },
-                )
-                jobContext.ensureActive()
-                if (closed) throw CancellationException("Engine closed")
-                check(generated.samples.isNotEmpty()) { "这段文字没有生成声音，请重试或换一处开始" }
-                check(generated.sampleRate == 22_050) { "内置声音采样率不匹配，请重新安装" }
-                val natural = ReaderSpeechAudio(generated.samples, generated.sampleRate)
-                ReaderTtsProsody.prepare(natural, unit.endBoundary).also { prepared ->
-                    Log.i(TAG, "prosody chapter=${segment.chapterIndex} offset=${segment.startCharOffset} unit=$index boundary=${unit.endBoundary} rawMs=${natural.samples.size * 1000L / natural.sampleRate} preparedMs=${prepared.samples.size * 1000L / prepared.sampleRate}")
+            val chinese = checkNotNull(chineseFrontend)
+            // Bound decoder workspace after letter/number expansion. Existing ICU word boundaries
+            // keep a forced memory limit from splitting ordinary Chinese words unnecessarily.
+            val inputs = preparedSpeech.units.flatMap { unit ->
+                val chunks = chinese.prepareBounded(unit.text, boundaries = AndroidReaderTtsTextBoundaries::analyze)
+                chunks.mapIndexed { index, input ->
+                    input to if (index == chunks.lastIndex) unit.endBoundary else ReaderTtsEndBoundary.NONE
                 }
             }
-            check(parts.isNotEmpty()) { "这段文字没有生成声音，请重试或换一处开始" }
-            val audio = ReaderSpeechAudio(FloatArray(parts.sumOf { it.samples.size }), 22_050)
+            val parts = inputs.mapIndexed { index, (input, boundary) ->
+                jobContext.ensureActive()
+                val samples = MnnReaderNative.nativeGenerate(readyModel, input.phones, input.tones,
+                    input.languages, input.bertTokens, input.word2ph)
+                jobContext.ensureActive()
+                if (closed) throw CancellationException("Engine closed")
+                check(samples.isNotEmpty()) { "这段文字没有生成声音，请重试或换一处开始" }
+                val natural = ReaderSpeechAudio(samples, SAMPLE_RATE)
+                ReaderTtsProsody.prepare(natural, boundary).also { prepared ->
+                    Log.i(TAG, "prosody chapter=${segment.chapterIndex} offset=${segment.startCharOffset} unit=$index boundary=$boundary rawMs=${natural.samples.size * 1000L / natural.sampleRate} preparedMs=${prepared.samples.size * 1000L / prepared.sampleRate}")
+                }
+            }
+            if (parts.isEmpty()) return@withLock ReaderSkippedAudio
+            val audio = ReaderSpeechAudio(FloatArray(parts.sumOf { it.samples.size }), SAMPLE_RATE)
             var destination = 0
             for (part in parts) {
                 part.samples.copyInto(audio.samples, destination)
@@ -454,7 +447,9 @@ class OfflineReaderTtsEngine(
         stop()
         scope.launch {
             nativeMutex.withLock {
-                model?.release()
+                model?.let(MnnReaderNative::nativeRelease)
+                chineseFrontend?.close()
+                chineseFrontend = null
                 model = null
                 frontend = null
             }
@@ -505,7 +500,8 @@ class OfflineReaderTtsEngine(
 
     companion object {
         private const val TAG = "OfflineReaderTts"
-        private const val MODEL_DIR = "piper-zh-cn-aishell3-v1"
+        private const val MODEL_DIR = "ayato-guetlzy-v1"
+        private const val SAMPLE_RATE = 44_100
         private val nativeMutex = Mutex()
         val voices = ReaderBundledVoices.options.map { ReaderTtsVoiceOption(it.name, it.displayName) }
     }

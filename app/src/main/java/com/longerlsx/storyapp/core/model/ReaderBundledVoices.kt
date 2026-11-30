@@ -7,10 +7,10 @@ data class ReaderBundledVoice(
 )
 
 object ReaderBundledVoices {
-    const val DEFAULT_NAME = "piper:aishell3:ssb1448"
+    const val DEFAULT_NAME = "mnn:guetlzy:ayato"
 
     val options = listOf(
-        ReaderBundledVoice(DEFAULT_NAME, "SSB1448", 127),
+        ReaderBundledVoice(DEFAULT_NAME, "神里绫人", 7),
     )
 
     fun resolve(name: String?): ReaderBundledVoice = options.firstOrNull { it.name == name } ?: options.first()

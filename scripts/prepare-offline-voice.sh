@@ -1,168 +1,109 @@
 #!/usr/bin/env bash
-# Prepare one pinned Piper model with C/F speakers; binaries stay outside Git.
 set -euo pipefail
-export LC_ALL=C
-
-PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VOICE_STORE="$PROJECT_DIR/.local-tts"
-AAR_NAME='sherpa-onnx-1.13.8.aar'
-MODEL_NAME='piper-zh-cn-aishell3-v1'
-AAR_SHA256='633c24321e06b1fe79feafa03ea16cbc0f8a286641e2da3559bac91bdb13bd96'
-MODEL_SHA256='f46e009dcfcaa0f8c5e6eefe23dabc36296c69123ea22df82d31078ab6e0174f'
-CONFIG_SHA256='54ec178cb1aa0aea290e41e639240b60b2a5fc55087d9957a718817d9f8bafd6'
-LEXICON_SHA256='003e76f89fec389ec109b557f47cc315a1ac31a99091f0cc9d15949f9024416b'
-AAR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/$AAR_NAME"
-MODEL_URL='https://huggingface.co/writeAPoemForYou/piper-voices-zh-AISHELL-3/resolve/main/zh/zh_CN/cn_aishell3/medium/zh_CN-cn_aishell3-medium.onnx'
-LEXICON_URL='https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/lexicon-zh-g2pw.txt'
-PYTHON_BIN="${PIPER_PYTHON:-python3}"
-
-usage() {
-    cat <<'USAGE'
-Usage: scripts/prepare-offline-voice.sh [--offline | download-directory]
-
-No argument: reuse .local-tts caches, download missing pinned resources/tools.
---offline: reuse the same cached resources and Python conversion tools, no network.
-download-directory: use model.onnx, model.onnx.json, lexicon-zh-g2pw.txt and the
-pinned AAR from that directory, without network. The existing runtime AAR is reusable.
-The default cache also reuses the original .local-tts/audition-models/piper-cn-aishell3
-model/config without modifying them. PIPER_PYTHON may select Python 3.9 through 3.12.
-Conversion dependencies (onnx 1.17.0, protobuf 5.29.5, numpy 2.0.2) stay in .local-tts.
-
-All modes verify source SHA256, validate the complete lexicon, and stage all output
-before publishing. Run separately from Gradle. Old managed ZipVoice/Kokoro assets
-are backed up outside assets and removed only after successful Piper publication.
-Source downloads, audition models, APKs and unrelated assets are never removed.
-USAGE
+# Prepare only the selected Ayato voice. Run separately from Gradle.
+# Historical audition caches are not packaged. Publish assets only after validation.
+ALLOW_DOWNLOAD=yes
+case "${1:-}" in
+  "") ;;
+  --offline) ALLOW_DOWNLOAD=no ;;
+  --help|-h) echo "Usage: scripts/prepare-offline-voice.sh [--offline]"; exit 0 ;;
+  *) echo "Unknown option: $1" >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]] || exit 2
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CACHE="$ROOT/.local-tts/tools/ayato-resources"
+NATIVE="$ROOT/.local-tts/ayato/native"
+TARGET_ASSETS="$ROOT/.local-tts/ayato/assets/ayato-guetlzy-v1"
+mkdir -p "$ROOT/.local-tts/ayato/assets"
+ASSETS="$(mktemp -d "$ROOT/.local-tts/ayato/.prepared-XXXXXX")"
+trap 'rm -rf "$ASSETS"' EXIT
+MODEL="$ROOT/.local-tts/audition-models/guetlzy-mnn-20261113"
+APK="$ROOT/.local-tts/audition-models/bert-vits2-mnn-20261112/Voine-v2.0.0-original.apk"
+PYTHON="$ROOT/.local-tts/tools/bv2-audition-py310/bin/python"
+mkdir -p "$CACHE" "$ASSETS" "$NATIVE/include" "$NATIVE/arm64-v8a" "$NATIVE/cppjieba/deps/limonp"
+fetch() {
+  if [[ ! -f "$CACHE/$1" ]]; then
+    [[ "$ALLOW_DOWNLOAD" == yes ]] || { echo "Missing offline dependency: $CACHE/$1" >&2; exit 1; }
+    curl -fL --retry 2 "$2" -o "$CACHE/$1.part"
+    mv "$CACHE/$1.part" "$CACHE/$1"
+  fi
 }
-
-if [[ "${1:-}" == '--help' || "${1:-}" == '-h' ]]; then usage; exit 0; fi
-ALLOW_DOWNLOAD='yes'
-USE_AUDITION='yes'
-DOWNLOAD_DIR="$VOICE_STORE/downloads/$MODEL_NAME"
-if [[ $# -eq 1 && "$1" == '--offline' ]]; then
-    ALLOW_DOWNLOAD='no'
-elif [[ $# -eq 1 && "$1" != --* ]]; then
-    ALLOW_DOWNLOAD='no'
-    USE_AUDITION='no'
-    DOWNLOAD_DIR="$1"
-    [[ -d "$DOWNLOAD_DIR" ]] || { echo "Download directory does not exist: $DOWNLOAD_DIR" >&2; exit 1; }
-elif [[ $# -ne 0 ]]; then
-    usage >&2; exit 2
-fi
-for command_name in curl shasum unzip mktemp cp mv "$PYTHON_BIN"; do
-    command -v "$command_name" >/dev/null || { echo "Missing command: $command_name" >&2; exit 1; }
-done
-"$PYTHON_BIN" -c 'import sys; sys.exit(0 if (3, 9) <= sys.version_info[:2] <= (3, 12) else "Piper resource conversion requires Python 3.9 through 3.12")'
-mkdir -p "$VOICE_STORE/runtime" "$VOICE_STORE/assets"
-if [[ "$ALLOW_DOWNLOAD" == 'yes' ]]; then mkdir -p "$DOWNLOAD_DIR"; fi
-
-verify_file() {
-    local path="$1" expected="$2" actual
-    [[ -f "$path" ]] || { echo "Required resource missing: $path" >&2; exit 1; }
-    actual="$(shasum -a 256 "$path" | cut -d ' ' -f 1)"
-    if [[ "$actual" != "$expected" ]]; then
-        echo "SHA256 mismatch for $path: $actual; existing file left untouched." >&2
-        exit 1
-    fi
+fetch mnn.tar.gz https://codeload.github.com/alibaba/MNN/tar.gz/8d9f6131ac3ea61cde7e1d0edab52f56c7420926
+fetch jieba.tar.gz https://codeload.github.com/yanyiwu/cppjieba/tar.gz/340de007f96d2a476fa1b2b525c2b1e4fea4b4a7
+fetch limonp.tar.gz https://codeload.github.com/yanyiwu/limonp/tar.gz/5c82a3f17e4e0adc6a5decfe245054b0ed533d1a
+fetch voine-v2.tar.gz https://codeload.github.com/Voine/Bert-VITS2-MNN/tar.gz/refs/tags/v2.0.0
+for archive in mnn jieba limonp voine-v2; do tar -xzf "$CACHE/$archive.tar.gz" -C "$CACHE"; done
+cp -R "$CACHE/MNN-8d9f6131ac3ea61cde7e1d0edab52f56c7420926/include/MNN" "$NATIVE/include/"
+cp -R "$CACHE/cppjieba-340de007f96d2a476fa1b2b525c2b1e4fea4b4a7/include" "$NATIVE/cppjieba/"
+cp -R "$CACHE/limonp-5c82a3f17e4e0adc6a5decfe245054b0ed533d1a/include" "$NATIVE/cppjieba/deps/limonp/"
+python3 - "$ROOT" "$MODEL" "$APK" "$ASSETS" "$NATIVE" <<'PY'
+import hashlib, shutil, sys, zipfile
+from pathlib import Path
+root, model, apk, assets, native = map(Path, sys.argv[1:])
+def digest(path):
+    sha=hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda:f.read(1024*1024),b''): sha.update(block)
+    return sha.hexdigest()
+def check(path, expected):
+    if not path.is_file():
+        raise SystemExit(f'Missing verified voice dependency: {path}. See docs/knowledge/offline-voice-dependencies.md')
+    if digest(path) != expected:
+        raise SystemExit(f'Voice dependency checksum mismatch: {path}')
+models = {
+ 'bert-distilled-voine.mnn':'756197286c18bdf78c30b1aede62b5fbf1608f7b5ae119fb24bd72374e5b987d',
+ 'enc.mnn':'4a2a995d402a782e949e50fafe0bc9c15aa5b8a6e7a5b322b3359f3d11434043',
+ 'duration.mnn':'ffe26a04788c627f8b0d5ec883f9bf63520a4811dd39a560ade58bc80e7e0285',
+ 'decode.mnn':'2711a8051d3a7ba93e4428ea09049525301193f3042f1d4bcfee44579f72e9e7',
 }
-
-prepare_download() {
-    local name="$1" url="$2" expected="$3" path="$DOWNLOAD_DIR/$1"
-    if [[ ! -f "$path" ]]; then
-        [[ "$ALLOW_DOWNLOAD" == 'yes' ]] || { echo "Completed download required: $path" >&2; exit 1; }
-        curl --fail --location --retry 3 --connect-timeout 30 --output "$path.partial" "$url"
-        verify_file "$path.partial" "$expected"
-        mv "$path.partial" "$path"
-    fi
-    verify_file "$path" "$expected"
-}
-
-AAR_SOURCE="$VOICE_STORE/runtime/$AAR_NAME"
-if [[ -f "$AAR_SOURCE" ]]; then
-    verify_file "$AAR_SOURCE" "$AAR_SHA256"
-else
-    prepare_download "$AAR_NAME" "$AAR_URL" "$AAR_SHA256"
-    AAR_SOURCE="$DOWNLOAD_DIR/$AAR_NAME"
+for name, sha in models.items():
+    check(model/name, sha)
+    shutil.copyfile(model/name, assets/name)
+check(apk, '22dd87d7b1562f9616d38c56e9a51840ccefb4244010d9eeb680d9c1342ce969')
+with zipfile.ZipFile(apk) as z:
+    for name, sha in {
+      'libMNN.so':'8d3252ba52676c319b2c70a8d1389e22fa28f38a66baba051b755fb2f86c3dc9',
+      'libMNN_Express.so':'6b2d23bf86afff235910778946e703ce1e8779eb909a5cb5b74c27d8693afc5f',
+    }.items():
+        path=native/'arm64-v8a'/name
+        path.write_bytes(z.read('lib/arm64-v8a/'+name))
+        check(path,sha)
+PY
+NOTICES="$ROOT/.local-tts/ayato/assets/voice-notices"
+mkdir -p "$NOTICES"
+cp "$CACHE/MNN-8d9f6131ac3ea61cde7e1d0edab52f56c7420926/LICENSE.txt" "$NOTICES/MNN-LICENSE.txt"
+cp "$CACHE/cppjieba-340de007f96d2a476fa1b2b525c2b1e4fea4b4a7/LICENSE" "$NOTICES/cppjieba-LICENSE.txt"
+cp "$CACHE/limonp-5c82a3f17e4e0adc6a5decfe245054b0ed533d1a/LICENSE" "$NOTICES/limonp-LICENSE.txt"
+cp "$CACHE/Bert-VITS2-MNN-2.0.0/LICENSE" "$NOTICES/Voine-LICENSE.txt"
+tar -xOf "$ROOT/.local-tts/tools/bv2-audition-resources/Bert-VITS2-f046571ad63592c0b424e40a429e34182ca41357.tar.gz" Bert-VITS2-f046571ad63592c0b424e40a429e34182ca41357/LICENSE > "$NOTICES/Bert-VITS2-LICENSE.txt"
+# The reusable exporter fixes symbols/pinyin/tone resources to BV2 1.1.1.
+"$PYTHON" "$ROOT/scripts/prepare_mnn_chinese_frontend.py" \
+  --source-archive "$ROOT/.local-tts/tools/bv2-audition-resources/Bert-VITS2-f046571ad63592c0b424e40a429e34182ca41357.tar.gz" \
+  --voine-source "$CACHE/Bert-VITS2-MNN-2.0.0" \
+  --vocab "$ROOT/.local-tts/audition-models/guetlzy-bv2-20261112/chinese-roberta-wwm-ext-large/vocab.txt" \
+  --output "$ASSETS/frontend"
+python3 - "$ASSETS" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root=Path(sys.argv[1])
+def digest(path):
+    sha=hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda:f.read(1024*1024),b''): sha.update(block)
+    return sha.hexdigest()
+files=[{'name':p.relative_to(root).as_posix(),'size':p.stat().st_size,
+        'sha256':digest(p)}
+       for p in sorted(root.rglob('*')) if p.is_file() and p!=root/'manifest.json']
+(root/'manifest.json').write_text(json.dumps({'voice':'神里绫人','sid':7,'sampleRate':44100,
+ 'runtime':'MNN 3.5 CPU 2 threads Precision_High','files':files},ensure_ascii=False,indent=2)+'\n')
+print(f'Ayato ready: {len(files)} assets, {sum(f["size"] for f in files)/1024**2:.1f} MiB')
+PY
+# Keep the previous complete assets available if preparation fails above.
+PREVIOUS="$ROOT/.local-tts/ayato/.previous-assets"
+rm -rf "$PREVIOUS"
+if [[ -d "$TARGET_ASSETS" ]]; then mv "$TARGET_ASSETS" "$PREVIOUS"; fi
+if ! mv "$ASSETS" "$TARGET_ASSETS"; then
+  if [[ -d "$PREVIOUS" ]]; then mv "$PREVIOUS" "$TARGET_ASSETS"; fi
+  exit 1
 fi
-unzip -tq "$AAR_SOURCE" >/dev/null
-
-SOURCE_DIR="$DOWNLOAD_DIR"
-if [[ "$USE_AUDITION" == 'yes' && -f "$VOICE_STORE/audition-models/piper-cn-aishell3/model.onnx" ]]; then
-    SOURCE_DIR="$VOICE_STORE/audition-models/piper-cn-aishell3"
-else
-    prepare_download 'model.onnx' "$MODEL_URL" "$MODEL_SHA256"
-    prepare_download 'model.onnx.json' "$MODEL_URL.json" "$CONFIG_SHA256"
-fi
-verify_file "$SOURCE_DIR/model.onnx" "$MODEL_SHA256"
-verify_file "$SOURCE_DIR/model.onnx.json" "$CONFIG_SHA256"
-prepare_download 'lexicon-zh-g2pw.txt' "$LEXICON_URL" "$LEXICON_SHA256"
-
-# Isolate conversion packages from system/site Python and from APK assets. The
-# interpreter suffix prevents accidentally reusing another Python ABI's wheels.
-PYTHON_TAG="$("$PYTHON_BIN" -c 'import sys; print(f"py{sys.version_info.major}{sys.version_info.minor}")')"
-TOOL_DIR="$VOICE_STORE/tools/piper-resources-$PYTHON_TAG"
-if ! PYTHONPATH="$TOOL_DIR" "$PYTHON_BIN" -c 'import onnx, numpy, google.protobuf; assert (onnx.__version__, google.protobuf.__version__, numpy.__version__) == ("1.17.0", "5.29.5", "2.0.2")' >/dev/null 2>&1; then
-    if [[ "$ALLOW_DOWNLOAD" != 'yes' ]]; then
-        echo "Cached ONNX conversion tools missing for $PYTHON_TAG. Run once without --offline." >&2
-        exit 1
-    fi
-    "$PYTHON_BIN" -m pip install --disable-pip-version-check --no-input --upgrade \
-        --target "$TOOL_DIR" --cache-dir "$VOICE_STORE/downloads/pip-cache" \
-        'onnx==1.17.0' 'protobuf==5.29.5' 'numpy==2.0.2'
-fi
-
-STAGING_DIR="$(mktemp -d "$VOICE_STORE/.prepare-XXXXXX")"
-FINAL_MODEL="$VOICE_STORE/assets/$MODEL_NAME"
-PUBLISHED='no'
-COMMITTED='no'
-BACKUP_DIR=''
-cleanup() {
-    local status="$?"
-    set +e
-    if [[ "$COMMITTED" != 'yes' ]]; then
-        if [[ -d "$STAGING_DIR/previous-model" ]]; then
-            rm -rf "$FINAL_MODEL"
-            mv "$STAGING_DIR/previous-model" "$FINAL_MODEL"
-        elif [[ "$PUBLISHED" == 'yes' ]]; then
-            rm -rf "$FINAL_MODEL"
-        fi
-        if [[ -n "$BACKUP_DIR" ]]; then rm -rf "$BACKUP_DIR"; fi
-    fi
-    rm -rf "$STAGING_DIR"
-    return "$status"
-}
-trap cleanup EXIT
-
-PYTHONPATH="$TOOL_DIR" "$PYTHON_BIN" "$PROJECT_DIR/scripts/prepare_piper_resources.py" \
-    --model "$SOURCE_DIR/model.onnx" --config "$SOURCE_DIR/model.onnx.json" \
-    --lexicon "$DOWNLOAD_DIR/lexicon-zh-g2pw.txt" --output "$STAGING_DIR/$MODEL_NAME"
-cp "$AAR_SOURCE" "$STAGING_DIR/$AAR_NAME"
-
-# Keep a real rollback copy before retiring only these formerly managed assets.
-MANAGED_OLD_MODELS=(sherpa-onnx-zipvoice-distill-int8-zh-en-emilia kokoro-int8-multi-lang-v1_1 kokoro-multi-lang-v1_1)
-for old_name in "${MANAGED_OLD_MODELS[@]}"; do
-    if [[ -e "$VOICE_STORE/assets/$old_name" ]]; then
-        if [[ -z "$BACKUP_DIR" ]]; then
-            mkdir -p "$VOICE_STORE/backups"
-            BACKUP_DIR="$(mktemp -d "$VOICE_STORE/backups/pre-piper-assets-XXXXXX")"
-        fi
-        cp -R "$VOICE_STORE/assets/$old_name" "$BACKUP_DIR/"
-    fi
-done
-
-# Complete-directory rename: no partially written model is ever published.
-# On an update, the EXIT trap restores the previous directory if publication fails.
-if [[ -e "$FINAL_MODEL" ]]; then mv "$FINAL_MODEL" "$STAGING_DIR/previous-model"; fi
-mv "$STAGING_DIR/$MODEL_NAME" "$FINAL_MODEL"
-PUBLISHED='yes'
-mv "$STAGING_DIR/$AAR_NAME" "$VOICE_STORE/runtime/$AAR_NAME"
-COMMITTED='yes'
-for old_name in "${MANAGED_OLD_MODELS[@]}"; do
-    rm -rf "$VOICE_STORE/assets/$old_name"
-done
-
-echo "Prepared runtime: $VOICE_STORE/runtime/$AAR_NAME"
-echo "Prepared shared C/F model: $FINAL_MODEL"
-if [[ -n "$BACKUP_DIR" ]]; then echo "Preserved old voice resources: $BACKUP_DIR"; fi
-shasum -a 256 "$FINAL_MODEL/model.onnx" "$FINAL_MODEL/tokens.txt" \
-    "$FINAL_MODEL/lexicon.txt" "$FINAL_MODEL/supported-codepoints.txt"
+rm -rf "$PREVIOUS"
