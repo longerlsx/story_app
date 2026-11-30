@@ -1,0 +1,22 @@
+{
+  "id": "BUG-2026-074",
+  "title": "Diagonal starts and short same-direction flicks return to the current page",
+  "status": "resolved for the reproduced gestures on the emulator",
+  "symptom": "On the original APK, a 25% page drag with a downward start and a 15% horizontal flick both left the reader on the same page after release.",
+  "root_cause": "The raw gesture observer permanently rejected a gesture whose first movement past touch slop favored the vertical axis. For an accepted horizontal drag, slow releases needed half the screen width and flicks needed 400 dp/s. These conditions rejected the two reproduced one-handed inputs.",
+  "fix": [
+    "Track the primary finger across a diagonal start and take the release direction from its net horizontal displacement. Accept 22% of a page or a same-direction release at 240 dp/s. Cancel a reversal at 400 dp/s.",
+    "Use same-direction page displacement from the user's native drag as additional distance evidence while the finger is not reversing. Keep raw release intent available when no neighboring page is ready.",
+    "Use the same release decision with page animation enabled or disabled. Secondary touches after horizontal dragging starts do not take over the turn."
+  ],
+  "evidence": [
+    "On the old APK, the first visible marker and stored offset stayed at 09 and 378 after both gestures. Their release-window velocities from the injected events were 0 and 299.6 dp/s.",
+    "In the normal reader on the ARM64 API 34 emulator, the paired release traces advanced from marker 09 and offset 378 to marker 16 and offset 725 in all 12 attempts (three per gesture, with animation both enabled and disabled).",
+    "ReaderPositionStateTest covers the 22% and 240 dp/s boundaries, opposite-direction releases and signed native page displacement. See docs/superpowers/plans/2026-11-30-one-handed-page-turns.md."
+  ],
+  "impact": "Page mode only. Xiaomi 15 Ultra evaluation of the trial thresholds is pending.",
+  "tags": ["android", "compose", "reader", "page-mode", "gesture", "resolved"],
+  "confidence": 0.98,
+  "created_at": "2026-11-30",
+  "updated_at": "2026-11-30"
+}

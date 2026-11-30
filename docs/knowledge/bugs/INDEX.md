@@ -133,6 +133,7 @@ This is mandatory for both:
 | BUG-2026-071 | Completed speech PCM remains retained through chained prefetch tasks | resolved | `tts`, `prefetch`, `memory-retention`, `background` | [BUG-2026-071-tts-prefetch-retains-consumed-pcm.json](BUG-2026-071-tts-prefetch-retains-consumed-pcm.json) |
 | BUG-2026-072 | MNN High decoder misses supply deadlines at short-to-long boundaries | resolved (reproduced emulator deficit only); Xiaomi 15 Ultra gap investigating | `tts`, `mnn`, `supply-gap`, `fp16` | [BUG-2026-072-mnn-decode-misses-supply-deadline.json](BUG-2026-072-mnn-decode-misses-supply-deadline.json) |
 | BUG-2026-073 | Two short questions occupy the prefetch window and delay a long answer at 1.45× | resolved on reproduced emulator excerpt, Xiaomi 15 Ultra listening pending | `tts`, `prefetch`, `playback-rate` | [BUG-2026-073-tts-short-dialogue-prefetch-window.json](BUG-2026-073-tts-short-dialogue-prefetch-window.json) |
+| BUG-2026-074 | Diagonal starts and short same-direction flicks return to the current page | resolved for reproduced emulator gestures, Xiaomi 15 Ultra evaluation pending | `page-mode`, `gesture`, `compose` | [BUG-2026-074-short-and-diagonal-page-swipes-return-to-start.json](BUG-2026-074-short-and-diagonal-page-swipes-return-to-start.json) |
 
 ## Retrieval Hints For Future Threads
 
