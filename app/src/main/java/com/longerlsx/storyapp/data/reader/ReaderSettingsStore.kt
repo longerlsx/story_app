@@ -58,6 +58,8 @@ class ReaderSettingsStore(
                 it.name == properties.getProperty(KEY_READING_MODE)
             }
                 ?: defaults.readingMode,
+            pageTurnAnimationEnabled = properties.getProperty(KEY_PAGE_TURN_ANIMATION)?.toBooleanStrictOrNull()
+                ?: defaults.pageTurnAnimationEnabled,
             fontSizeSp = properties.getProperty(KEY_FONT_SIZE_SP)?.toIntOrNull()
                 ?.takeIf { it in 14..32 } ?: defaults.fontSizeSp,
             lineHeightMultiplier = properties.validFloat(KEY_LINE_HEIGHT_MULTIPLIER, 1.2f..2.2f)
@@ -137,6 +139,7 @@ class ReaderSettingsStore(
         val properties = Properties().apply {
             setProperty(KEY_APPEARANCE_MODE, settings.appearanceMode.name)
             setProperty(KEY_READING_MODE, settings.readingMode.name)
+            setProperty(KEY_PAGE_TURN_ANIMATION, settings.pageTurnAnimationEnabled.toString())
             setProperty(KEY_FONT_SIZE_SP, settings.fontSizeSp.toString())
             setProperty(KEY_LINE_HEIGHT_MULTIPLIER, settings.lineHeightMultiplier.toString())
             setProperty(KEY_PARAGRAPH_SPACING_EM, settings.paragraphSpacingEm.toString())
@@ -175,6 +178,7 @@ class ReaderSettingsStore(
     private companion object {
         const val KEY_APPEARANCE_MODE = "appearanceMode"
         const val KEY_READING_MODE = "readingMode"
+        const val KEY_PAGE_TURN_ANIMATION = "pageTurnAnimationEnabled"
         const val KEY_FONT_SIZE_SP = "fontSizeSp"
         const val KEY_LINE_HEIGHT_MULTIPLIER = "lineHeightMultiplier"
         const val KEY_PARAGRAPH_SPACING_EM = "paragraphSpacingEm"

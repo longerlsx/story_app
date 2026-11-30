@@ -13,4 +13,5 @@ data class ReaderSettings(
     val dayThemePreset: ReaderThemePreset = ReaderThemePreset.PAPER,
     val nightThemePreset: ReaderThemePreset = ReaderThemePreset.AMOLED,
     val ttsSettings: ReaderTtsSettings = ReaderTtsSettings(),
+    val pageTurnAnimationEnabled: Boolean = true,
 )

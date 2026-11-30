@@ -7,15 +7,34 @@ import com.longerlsx.storyapp.core.model.ReaderTtsTimerPreset
 import com.longerlsx.storyapp.core.model.ReadingMode
 import com.longerlsx.storyapp.feature.reader.ReaderThemePreset
 import java.nio.file.Files
+import java.util.Properties
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReaderSettingsStoreTest {
+
+    @Test
+    fun turningToScrollModeRetainsTheSavedDisabledPageAnimation() = runTest {
+        val root = Files.createTempDirectory("story-reader-page-animation").toFile()
+        try {
+            val file = root.resolve("reader-settings.properties")
+            file.writeText("pageTurnAnimationEnabled=false\n")
+            val store = ReaderSettingsStore(root, writeScope = this)
+            store.save(store.load().copy(readingMode = ReadingMode.SCROLL))
+            advanceUntilIdle()
+            val saved = Properties().apply { file.inputStream().use(::load) }
+            assertEquals("false", saved.getProperty("pageTurnAnimationEnabled"))
+            assertFalse(ReaderSettingsStore(root).load().pageTurnAnimationEnabled)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     @Test
     fun retiredAndUnsupportedVoicesUseAyatoWithoutRewritingOrLosingOtherSettings() {
@@ -68,6 +87,7 @@ class ReaderSettingsStoreTest {
                 """
                 appearanceMode=UNKNOWN
                 readingMode=SCROLL
+                pageTurnAnimationEnabled=maybe
                 fontSizeSp=-4
                 lineHeightMultiplier=NaN
                 paragraphSpacingEm=Infinity
@@ -81,7 +101,7 @@ class ReaderSettingsStoreTest {
             )
 
             assertEquals(
-                ReaderSettings(readingMode = ReadingMode.SCROLL, nightBrightness = 0.28f),
+                ReaderSettings(readingMode = ReadingMode.SCROLL, nightBrightness = 0.28f, pageTurnAnimationEnabled = true),
                 ReaderSettingsStore(tempDir).load(),
             )
         } finally {
@@ -173,6 +193,7 @@ class ReaderSettingsStoreTest {
             assertEquals(0.95f, settings.ttsSettings.pitch)
             assertEquals(ReaderTtsTimerPreset.Countdown(30), settings.ttsSettings.timerPreset)
             assertEquals(24, settings.fontSizeSp)
+            assertTrue(settings.pageTurnAnimationEnabled)
             assertEquals(original, file.readText())
         } finally {
             tempDir.deleteRecursively()
