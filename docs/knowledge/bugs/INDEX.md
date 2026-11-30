@@ -128,6 +128,8 @@ This is mandatory for both:
 | BUG-2026-066 | Intermittent audio handoff delay despite ready successor PCM | investigating | `tts`, `audio-gap`, `audio-handoff`, `emulator` | [BUG-2026-066-intermittent-audio-handoff-delay.json](BUG-2026-066-intermittent-audio-handoff-delay.json) |
 | BUG-2026-067 | Common middle-dot separators incorrectly block Piper narration | resolved | `tts`, `piper`, `text-normalization`, `segmentation` | [BUG-2026-067-piper-middle-dot-blocks-narration.json](BUG-2026-067-piper-middle-dot-blocks-narration.json) |
 | BUG-2026-068 | Numeric ranges with a tilde block Piper narration | resolved | `tts`, `piper`, `chinese-numbers`, `text-normalization`, `segmentation` | [BUG-2026-068-piper-number-range-blocks-narration.json](BUG-2026-068-piper-number-range-blocks-narration.json) |
+| BUG-2026-069 | Unclassified symbols such as # block a whole Piper narration unit | resolved | `tts`, `piper`, `symbols`, `text-normalization` | [BUG-2026-069-piper-unclassified-symbol-blocks-narration.json](BUG-2026-069-piper-unclassified-symbol-blocks-narration.json) |
+| BUG-2026-070 | Piper narration may suppress punctuation pauses while splitting continuous Chinese words | resolved | `tts`, `piper`, `prosody`, `segmentation` | [BUG-2026-070-piper-punctuation-and-word-boundaries.json](BUG-2026-070-piper-punctuation-and-word-boundaries.json) |
 
 ## Retrieval Hints For Future Threads
 

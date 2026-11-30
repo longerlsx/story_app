@@ -26,6 +26,7 @@ import com.longerlsx.storyapp.core.model.Book
 import com.longerlsx.storyapp.core.model.Chapter
 import com.longerlsx.storyapp.core.model.ImportSourceType
 import com.longerlsx.storyapp.core.model.ListeningProgress
+import com.longerlsx.storyapp.core.model.ReaderTtsSettings
 import com.longerlsx.storyapp.core.model.ReaderTtsTimerPreset
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsNotificationFactory
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsService
@@ -52,6 +53,12 @@ class ReaderOfflineListeningTest {
     fun setUp() {
         resetStoryAppState(application)
         application.setReaderTtsEngineFactoryForTests(null)
+        val arguments = InstrumentationRegistry.getArguments()
+        val settings = application.readerSettingsStore.load()
+        application.readerSettingsStore.save(settings.copy(ttsSettings = settings.ttsSettings.copy(
+            voiceName = arguments.getString("voiceName", ReaderTtsSettings.DEFAULT_VOICE_NAME),
+            speechRate = arguments.getString("speechRate", "1").toFloat(),
+        )))
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             device.executeShellCommand("pm grant ${application.packageName} android.permission.POST_NOTIFICATIONS")
         }
@@ -119,35 +126,34 @@ class ReaderOfflineListeningTest {
     }
 
     @Test
-    fun unsupportedCharacterInFirstSegmentFailsWithoutPlayingOrAdvancing() {
-        val book = seedBook("offline-unsupported-first", listOf("他看见𰻞字，停下来读完这一句。"))
+    fun unsupportedCharactersInFirstSegmentKeepReadableTextPlayingToItsOriginalEnd() {
+        val text = "他看见𰻞字和#符号，🙂随后继续读完这一句。"
+        val book = seedBook("offline-unsupported-first", listOf(text))
         val marker = "unsupportedFirstBegin=${SystemClock.elapsedRealtime()}"
         ActivityScenario.launch<MainActivity>(mainIntent()).use {
             Log.i(TAG, marker)
             startFromReader(book)
-            awaitCondition("the real frontend rejects the entire first segment", 60_000) {
-                assertFalse("A partially supported segment must not emit audio", audioManager.isMusicActive)
-                controller.playbackState == ReaderTtsSessionState.FAILED
+            awaitCondition("readable content around unknown characters emits real audio", 60_000) {
+                controller.playbackState == ReaderTtsSessionState.PLAYING && audioManager.isMusicActive
             }
-            assertTrue("Expected the unsupported character in the error: ${controller.localErrorMessage}",
-                controller.localErrorMessage?.contains("“𰻞”") == true)
-            assertTrue(device.wait(Until.hasObject(By.desc("重试朗读")), 3_000))
+            awaitCondition("the same sentence finishes without requiring retry", 60_000) {
+                controller.playbackState == ReaderTtsSessionState.STOPPED_AT_BOOK_END && progress(book.id)?.completed == true
+            }
             val saved = requireNotNull(progress(book.id))
-            assertEquals(0 to 0, saved.position())
-            assertFalse(saved.completed)
-            assertEquals(null, controller.playbackSnapshot.currentSegment)
+            assertEquals(0 to text.length, saved.position())
+            assertEquals(null, controller.localErrorMessage)
             val events = offlineEventsSince(marker)
-            assertTrue(events.contains("synthesisStart chapter=0 offset=0 "))
-            assertFalse("Coverage failure must happen before an AudioTrack is built", events.contains("trackBuilt "))
-            assertFalse("Coverage failure must not produce partial PCM", events.contains("synthesisMs="))
+            assertTrue(events.contains("synthesisMs="))
+            assertTrue(events.lineSequence().any { it.contains("playEnd ") && it.contains("chapter=0 ") })
         }
     }
 
     @Test
-    fun unsupportedNextChapterFailsOnlyWhenConsumedAndExplicitRetryKeepsItsUnreadStart() {
-        val firstText = "清晨，他推开窗，看见远处的青山。河边的人慢慢走过小桥，准备开始新的一天。"
+    fun prefetchedUnknownCharactersAndSilentChaptersContinueOnlyWhenConsumed() {
+        val firstText = "清晨，他推开窗看见远处的青山，河边的人慢慢走过小桥，准备沿着安静的河岸开始新的一天。"
+        val silentTail = "\n　\n"
         val book = seedBook("offline-unsupported-next", listOf(
-            firstText, "他看见𰻞字，停下来读完这一句。", "这一章还没有开始。",
+            firstText, "他看见𰻞字和#符号，仍然读完这一句。", "𰻞🙂🧑‍🚀", "……！？；：，。", "这一章继续正常朗读。", silentTail,
         ))
         val marker = "unsupportedNextBegin=${SystemClock.elapsedRealtime()}"
         ActivityScenario.launch<MainActivity>(mainIntent()).use {
@@ -156,7 +162,7 @@ class ReaderOfflineListeningTest {
             awaitCondition("the supported first chapter emits real audio", 60_000) {
                 controller.playbackState == ReaderTtsSessionState.PLAYING && audioManager.isMusicActive
             }
-            awaitCondition("the next chapter reaches the real frontend during current playback", 10_000) {
+            awaitCondition("the mixed next chapter is prepared during current playback", 10_000) {
                 offlineEventsSince(marker).contains("synthesisStart chapter=1 offset=0 ")
             }
             assertEquals(ReaderTtsSessionState.PLAYING, controller.playbackState)
@@ -164,47 +170,49 @@ class ReaderOfflineListeningTest {
             assertEquals(null, controller.localErrorMessage)
             assertEquals(0 to 0, progress(book.id)?.position())
 
-            awaitCondition("the cached failure is reported when the next chapter is consumed", 60_000) {
-                controller.playbackState == ReaderTtsSessionState.FAILED
+            awaitCondition("mixed text and silent chapters finish without stopping the book", 90_000) {
+                controller.playbackState == ReaderTtsSessionState.STOPPED_AT_BOOK_END && progress(book.id)?.completed == true
             }
-            assertTrue(controller.localErrorMessage?.contains("“𰻞”") == true)
-            // Audio policy can report the released first track as active briefly after FAILED.
-            awaitCondition("completed audio becomes inactive after the coverage failure", 5_000, failOnPlaybackFailure = false) {
-                assertEquals(ReaderTtsSessionState.FAILED, controller.playbackState)
+            awaitCondition("book completion releases actual output", 5_000) {
                 !audioManager.isMusicActive
             }
             val saved = requireNotNull(progress(book.id))
-            assertEquals(0 to firstText.length, saved.position())
-            assertFalse(saved.completed)
-            var events = offlineEventsSince(marker)
-            assertTrue("The supported chapter must finish before reporting the future failure",
-                events.lineSequence().any { it.contains("playEnd ") && it.contains("chapter=0 ") })
-            assertTrue(events.lineSequence().any { it.contains("trackReleased ") && it.contains("chapter=0 ") })
-            assertEquals("Consuming the prefetched failure must not regenerate it", 1,
+            assertEquals("The empty suffix must still reach its original source end", 5 to silentTail.length, saved.position())
+            assertEquals(null, controller.localErrorMessage)
+            val events = offlineEventsSince(marker)
+            assertEquals("Consuming prepared text must not regenerate it", 1,
                 events.lineSequence().count { it.contains("synthesisStart chapter=1 offset=0 ") })
+            for (chapter in listOf(0, 1, 4)) {
+                assertTrue("Readable chapter $chapter must actually finish playing",
+                    events.lineSequence().any { it.contains("playEnd ") && it.contains("chapter=$chapter ") })
+            }
+            for (chapter in listOf(2, 3, 5)) {
+                assertFalse("Silent chapter $chapter must not generate PCM or report fake playback",
+                    events.lineSequence().any {
+                        it.contains("chapter=$chapter ") && (it.contains("synthesisMs=") || it.contains("playStart "))
+                    })
+            }
+        }
+    }
 
-            tapListeningControl("重试朗读")
-            awaitCondition("explicit retry fails again at the same unread chapter", 60_000, failOnPlaybackFailure = false) {
-                events = offlineEventsSince(marker)
-                controller.playbackState == ReaderTtsSessionState.FAILED &&
-                    events.lineSequence().count { it.contains("synthesisStart chapter=1 offset=0 ") } >= 2
+    @Test
+    fun bookWithOnlyUnknownCharactersPunctuationAndWhitespaceCompletesWithoutAudio() {
+        val silentTail = "\n　\n"
+        val book = seedBook("offline-all-silent", listOf("𰻞🙂🧑‍🚀", "……！？；：，。", silentTail))
+        val marker = "allSilentBegin=${SystemClock.elapsedRealtime()}"
+        ActivityScenario.launch<MainActivity>(mainIntent()).use {
+            Log.i(TAG, marker)
+            startFromReader(book)
+            awaitCondition("a silent book is consumed normally", 60_000) {
+                assertFalse("A silent book must not activate an audio route", audioManager.isMusicActive)
+                controller.playbackState == ReaderTtsSessionState.STOPPED_AT_BOOK_END && progress(book.id)?.completed == true
             }
-            assertEquals("Only the explicit retry may make a second attempt", 2,
-                events.lineSequence().count { it.contains("synthesisStart chapter=1 offset=0 ") })
-            assertEquals("Retry must not replay the completed first chapter", 1,
-                events.lineSequence().count { it.contains("synthesisStart chapter=0 offset=0 ") })
-            assertFalse("The unread chapter must never be skipped", events.contains("synthesisStart chapter=2 "))
-            assertFalse("No part of the unsupported chapter may play",
-                events.lineSequence().any { it.contains("trackBuilt ") && it.contains("chapter=1 ") })
-            assertTrue(controller.localErrorMessage?.contains("“𰻞”") == true)
-            awaitCondition("failed retry leaves actual audio inactive", 5_000, failOnPlaybackFailure = false) {
-                assertEquals(ReaderTtsSessionState.FAILED, controller.playbackState)
-                !audioManager.isMusicActive
-            }
-            val retried = requireNotNull(progress(book.id))
-            assertEquals(1 to 0, retried.position())
-            assertFalse(retried.completed)
-            assertTrue(device.wait(Until.hasObject(By.desc("重试朗读")), 3_000))
+            assertEquals(2 to silentTail.length, requireNotNull(progress(book.id)).position())
+            assertEquals(null, controller.localErrorMessage)
+            val events = offlineEventsSince(marker)
+            assertFalse(events.contains("synthesisMs="))
+            assertFalse(events.contains("trackBuilt "))
+            assertFalse(events.contains("playStart "))
         }
     }
 
@@ -514,21 +522,28 @@ class ReaderOfflineListeningTest {
     }
 
     @Test
-    fun thirtyMinuteTimerKeepsRealOfflinePlaybackAdvancingWithScreenOffUntilItStops() {
-        assumeTrue("Explicit long run: -e runLongListening true", InstrumentationRegistry.getArguments().getString("runLongListening") == "true")
-        val book = seedBook("offline-thirty-minutes", List(40) { chapterBody(it + 1) })
+    fun configuredTimerKeepsRealOfflinePlaybackAdvancingWithScreenOffUntilItStops() {
+        val arguments = InstrumentationRegistry.getArguments()
+        assumeTrue("Explicit long run: -e runLongListening true", arguments.getString("runLongListening") == "true")
+        val durationMinutes = arguments.getString("durationMinutes", "30").toInt()
+        require(durationMinutes == 15 || durationMinutes == 30) { "The long run supports the 15- or 30-minute timer preset" }
+        val durationMillis = durationMinutes * 60_000L
+        val book = seedBook("offline-timed-listening", List(40) {
+            "路牌上有#号，旁边画着🙂，他看完后继续赶路。\n" + chapterBody(it + 1)
+        })
         ActivityScenario.launch<MainActivity>(mainIntent()).use {
             awaitReader(book)
-            selectThirtyMinuteTimerWithoutStarting()
+            selectTimerWithoutStarting(durationMinutes)
             startFromReader(book)
             awaitCondition("first real speech starts", 60_000) {
                 controller.playbackState == ReaderTtsSessionState.PLAYING && audioManager.isMusicActive
             }
             val startedAt = SystemClock.elapsedRealtime()
-            assertEquals(ReaderTtsTimerPreset.Countdown(30), controller.timerPreset)
+            assertEquals(ReaderTtsTimerPreset.Countdown(durationMinutes), controller.timerPreset)
             device.sleep()
             assertFalse(device.isScreenOn)
-            Log.i(TAG, "phase=screenOffStart elapsedRealtime=$startedAt timerMinutes=30")
+            val ttsSettings = application.readerSettingsStore.load().ttsSettings
+            Log.i(TAG, "phase=screenOffStart elapsedRealtime=$startedAt timerMinutes=$durationMinutes voice=${ttsSettings.voiceName} rate=${ttsSettings.speechRate}")
             var lastProgress = requireNotNull(progress(book.id)).position()
             var lastAdvanceAt = startedAt
             var lastProgressCheckAt = startedAt
@@ -536,7 +551,7 @@ class ReaderOfflineListeningTest {
             var maximumObservedInactiveMillis = 0L
             var audioActiveSamples = 0
             var nextReportAt = startedAt + 5 * 60_000
-            val endDeadline = startedAt + 30 * 60_000 + 15_000
+            val endDeadline = startedAt + durationMillis + 15_000
             while (controller.playbackState != ReaderTtsSessionState.STOPPED_BY_TIMER && SystemClock.elapsedRealtime() < endDeadline) {
                 val now = SystemClock.elapsedRealtime()
                 val state = controller.playbackState
@@ -571,9 +586,10 @@ class ReaderOfflineListeningTest {
             }
             val elapsed = SystemClock.elapsedRealtime() - startedAt
             assertEquals(ReaderTtsSessionState.STOPPED_BY_TIMER, controller.playbackState)
-            assertTrue("Timer fired before thirty actual minutes: $elapsed ms", elapsed >= 30 * 60_000 - 2_000)
+            assertTrue("Timer fired before $durationMinutes actual minutes: $elapsed ms", elapsed >= durationMillis - 2_000)
             assertTrue("Real audio must have remained active across the sampling period", audioActiveSamples > 0)
             assertTrue("The test input must still have unread text at timer expiry", progress(book.id)?.completed == false)
+            assertTrue("The real service must cross a chapter during the long run", requireNotNull(progress(book.id)).chapterIndex > 0)
             awaitCondition("timer stops actual audio", 5_000) { !audioManager.isMusicActive }
             assertFalse(device.isScreenOn)
             Log.i(TAG, "phase=timerStopped elapsedMs=$elapsed position=${progress(book.id)?.position()} activeSamples=$audioActiveSamples maxObservedInactiveMs=$maximumObservedInactiveMillis samplingMillis=2000")
@@ -610,11 +626,13 @@ class ReaderOfflineListeningTest {
         throw AssertionError("听书面板操作不可达：$description")
     }
 
-    private fun selectThirtyMinuteTimerWithoutStarting() {
+    private fun selectThirtyMinuteTimerWithoutStarting() = selectTimerWithoutStarting(30)
+
+    private fun selectTimerWithoutStarting(minutes: Int) {
         openListeningSettingsWithoutStarting()
-        tapListeningControl("30 分钟")
+        tapListeningControl("$minutes 分钟")
         awaitCondition("timer choice is saved", 3_000) {
-            application.readerSettingsStore.load().ttsSettings.timerPreset == ReaderTtsTimerPreset.Countdown(30)
+            application.readerSettingsStore.load().ttsSettings.timerPreset == ReaderTtsTimerPreset.Countdown(minutes)
         }
         tapListeningControl("收起听书面板")
     }

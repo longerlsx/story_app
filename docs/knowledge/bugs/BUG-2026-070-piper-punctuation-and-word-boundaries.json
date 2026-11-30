@@ -1,0 +1,42 @@
+{
+  "id": "BUG-2026-070",
+  "title": "Piper narration may suppress punctuation pauses while splitting continuous Chinese words",
+  "status": "resolved",
+  "symptom": "On 2026-10-24 the user reports little pause at punctuation and unexpected breaks inside continuous words. The exact offending sentence/audio is unavailable.",
+  "root_cause": "Baseline formal segmentation hard-cut at 40 codepoints without Chinese word boundaries, some punctuation lost semantic meaning, native punctuation differed, silenceScale=0.2 compressed arbitrary qualifying quiet intervals, and every application segment rebuilt AudioTrack. A same-text scale=1 comparison confirmed long uneven punctuation pauses inside a single track, so output reuse alone was insufficient.",
+  "fix": [
+    "Formal segmentation uses Android ICU character and word boundaries, target 40 / normal maximum 80 codepoints, natural sentences first and numeric lexical protection. Original UTF-16 ranges and internal-start number hints are retained.",
+    "Frontend retains WEAK/CLAUSE/SENTENCE/PARAGRAPH boundaries and canonical native punctuation. Native generates at speed=1, silenceScale=1. Semantic units expose exact PCM edges; only consecutive outer quiet is adjusted, voiced interiors are copied intact. A 100ms edge guard protects the observed approximately 72ms weak onset; total natural-rate budgets are 280/400/550/750ms, including retained edge silence.",
+    "Continuous playback reuses one AudioTrack with cumulative unsigned playback-head accounting. Progress confirmation is synchronous and application-owned serial persistence is asynchronous, with session ordering and flush at control boundaries.",
+    "Current-chapter audible audio is prepared before waiting for neighboring chapter IO; same-key partial updates retain a ready cache tail. Generation remains serial and bounded to two future audible units."
+  ],
+  "proposed_direction": "Implemented and delivered in final APK 995842e2 after independent plan and implementation reviews; full build, device, actual-output, upgrade and recovery evidence is maintained in the implementation record.",
+  "evidence": [
+    "ReaderTtsService.SPEECH_CHUNK_CHARACTERS=40. ReaderTtsSegmenter chooses the last eligible punctuation inside the window or hard-cuts. ReaderTtsLexicalTokens protects ASCII compounds rather than ordinary Chinese words. The synthetic input 39 copies of 甲 plus 阳光。 statically splits 阳|光。; this is not a recorded utterance.",
+    "Bundled tokens map comma, semicolon, colon, enumeration comma, ellipsis, dash and space to ID72. Full stop/question/exclamation have distinct IDs. Different source characters alone do not give weak punctuation distinct acoustic identities.",
+    "The local sherpa-onnx-1.13.8.aar SHA256 matches the pinned dependency. Fixed upstream VITS code calls ScaleSilence after synthesis; it compresses approximately 200ms-or-longer runs of samples with absolute value <=0.01. The app passes 0.2, then applies playback speed.",
+    "Fixed CharacterLexicon builds normalized s but splits text. IsPunct(string) includes ASCII colon but excludes Chinese colon, semicolons, enumeration comma, ellipsis and dash.",
+    "The 2026-10-22 F 1x ready-audio handoff with 395ms playEnd-to-playStart and 0.611604s low level remains historical evidence under BUG-066, not a new reproduction.",
+    "2026-10-24 first complete candidate APK SHA256 981fd6859a26ea5b709d126ad4be310d8ed18254f1ddacdc33640dbc610407c3; 437 JVM tests, zero failures/errors/skips; debug and AndroidTest assemblies plus lintDebug successful. Device acceptance is recorded separately after completion.",
+    "Candidate 981fd685 real recordings: F/1.3x commas 0.286–0.354s, clause punctuation 0.351–0.399s, sentence/question 0.481–0.549s. F/1x and C/1.45x also preserve the relative pause grades. Natural silenceScale=1 without local edge adjustment had F/1.3x pauses of 0.673–0.782s in the same single-track text.",
+    "Held-out novel text exposed a weak approximately 72ms natural-rate onset. The initial 30ms edge guard was increased to 100ms, with an 80ms weak-edge permanent regression observed RED then GREEN. Real optimized held-out output preserves low-energy leading portions for 黑夜 and 风; thresholds and spectra do not prove phoneme identity.",
+    "Final APK 995842e2: all 437 JVM tests and offline debug/test assemblies plus lint passed; five targeted device controls passed after preserving the completed checkpoint on next-chapter generation failure. Old-Piper normal-entry data survives replacement byte-for-byte; offline fresh synthesis produces recorded audio; process termination/restart does not auto-play or confirm the interrupted source range.",
+    "Final APK 995842e2 on Android 14 ARM64: F/1.3x screen-off timer test passes over a 900.465s observed playback window with symbols and two natural chapter transitions. One AudioTrack, all 216 prepared handoffs matched to actual output; extra silence P95 45.282ms / maximum 105.881ms. Timer interruption retains the last complete source end (chapter 2,1418)."
+  ],
+  "verification_limits": "437 JVM tests, real Android ICU and Piper device regressions, same-text/held-out audio comparisons, final 15-minute screen-off chapter transitions, upgrade and offline process recovery pass. The exact user-reported utterance was unavailable. Objective emulator results do not prove arbitrary-text pronunciation, all-phoneme preservation, subjective quality or phone thermal behavior; historical BUG066 remains open.",
+  "discussion": "docs/superpowers/specs/2026-10-24-symbol-reading-and-prosody.md",
+  "failed_attempts": [],
+  "impact": "Known fixed-length word splits, compressed punctuation pauses and avoidable output handoff waits are corrected in the tested paths. Semantic pause grades are measured in actual output; unsupported content degrades locally. The scope and remaining subjective/phone limits are explicit.",
+  "tags": [
+    "android",
+    "tts",
+    "piper",
+    "prosody",
+    "segmentation",
+    "audio-handoff"
+  ],
+  "confidence": 0.9,
+  "created_at": "2026-10-24",
+  "updated_at": "2026-10-24",
+  "implementation": "docs/superpowers/plans/2026-10-24-listening-symbols-and-pauses.md"
+}

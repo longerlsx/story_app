@@ -17,6 +17,7 @@ import com.longerlsx.storyapp.core.model.ReaderTtsSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -46,13 +47,15 @@ class OfflineReaderTtsEngine(
     private var frontend: ReaderTtsChineseFrontend? = null
     @Volatile private var settings = ReaderTtsSettings()
     private var playbackJob: Job? = null
-    private var activeTrack: AudioTrack? = null
+    private var audioOutput: AudioOutput? = null
+    private val activeTrack: AudioTrack? get() = audioOutput?.track
+    private var segmentDrained = true
     private var activeTrackUtterance: String? = null
     private var focusPauseGate: CompletableDeferred<Unit>? = null
     private var focusPauseStartedAt: Long? = null
     private var totalFocusPauseMillis = 0L
     private var resumeCheckpoint: ResumeCheckpoint? = null
-    private val preparation = ReaderTtsAudioPreparation(scope, ::generateAudio)
+    private val preparation = ReaderTtsAudioPreparation(scope, isSilent = { !hasSpeech(it) }, generate = ::generateAudio)
 
     override suspend fun initialize(): Result<List<ReaderTtsVoiceOption>> {
         return try {
@@ -111,8 +114,11 @@ class OfflineReaderTtsEngine(
     }
 
     override fun prepareNext(segment: ReaderTtsSegment) {
-        prepareUpcoming(listOf(segment))
+        if (!closed && model != null) preparation.prepareNext(segment, settings.copy(speechRate = 1f))
     }
+
+    override fun hasSpeech(segment: ReaderTtsSegment): Boolean =
+        frontend?.prepare(segment) != ReaderTtsPreparedText.NoSpeech
 
     override fun prepareUpcoming(segments: List<ReaderTtsSegment>) {
         if (!closed && model != null) preparation.prepareUpcoming(segments, settings.copy(speechRate = 1f))
@@ -132,58 +138,99 @@ class OfflineReaderTtsEngine(
         segment: ReaderTtsSegment,
         initialNextSegment: (suspend () -> ReaderTtsSegment?)?,
     ): Boolean {
-        if (closed || model == null || segment.spokenText.isBlank()) return false
-        stopCurrentPlayback()
+        if (closed || model == null) return false
+        synchronized(audioLock) {
+            if (!segmentDrained) stopCurrentPlayback()
+            else {
+                // A natural successor keeps the drained track, including its cumulative head.
+                epoch.incrementAndGet()
+                playbackJob?.cancel()
+                playbackJob = null
+            }
+            segmentDrained = false
+        }
         val generation = epoch.get()
         val selected = settings
-        playbackJob = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val generated = preparation.takeForPlayback(
                     segment, selected.copy(speechRate = 1f), selected.speechRate, initialNextSegment,
                 )
                 ensureCurrent(generation)
-                play(generation, utteranceId, segment, generated.samples, generated.sampleRate, selected.speechRate, selected.pitch)
-                notifyWhilePlaying(generation) { callback.onUtteranceCompleted(utteranceId) }
+                when (generated) {
+                    is ReaderSpeechAudio -> {
+                        play(generation, utteranceId, segment, generated.samples, generated.sampleRate, selected.speechRate, selected.pitch)
+                        notifyWhilePlaying(generation) { callback.onUtteranceCompleted(utteranceId) }
+                    }
+                    ReaderSkippedAudio -> notifyWhilePlaying(generation) {
+                        synchronized(audioLock) { segmentDrained = true }
+                        Log.i(TAG, "sourceSkipped utterance=$utteranceId chapter=${segment.chapterIndex} offset=${segment.startCharOffset} end=${segment.endCharOffset}")
+                        callback.onUtteranceSkipped(utteranceId)
+                    }
+                }
             } catch (_: CancellationException) {
                 // Stopping an old request must neither confirm nor fail a later request.
             } catch (failure: Exception) {
+                synchronized(audioLock) {
+                    if (isCurrent(generation)) releaseAudioOutput()
+                }
                 notifyCurrent(generation) {
                     callback.onUtteranceError(utteranceId, failure.message ?: "离线播放失败，请重试")
                 }
             }
         }
+        playbackJob = job
+        job.start()
         return true
     }
 
-    private suspend fun generateAudio(segment: ReaderTtsSegment, selected: ReaderTtsSettings): ReaderSpeechAudio =
+    private suspend fun generateAudio(segment: ReaderTtsSegment, selected: ReaderTtsSettings): ReaderPreparedAudio =
         nativeMutex.withLock {
             val jobContext = currentCoroutineContext()
             jobContext.ensureActive()
             if (closed) throw CancellationException("Engine closed")
             val readyModel = checkNotNull(model)
+            val preparedSpeech = when (val prepared = checkNotNull(frontend).prepare(segment)) {
+                is ReaderTtsPreparedText.Speech -> prepared
+                ReaderTtsPreparedText.NoSpeech -> return@withLock ReaderSkippedAudio
+            }
             val startedAt = SystemClock.elapsedRealtime()
             val cpuStartedAt = Process.getElapsedCpuTime()
             val voice = ReaderBundledVoices.resolve(selected.voiceName)
             Log.i(TAG, "synthesisStart chapter=${segment.chapterIndex} offset=${segment.startCharOffset} end=${segment.endCharOffset} chars=${segment.spokenText.length} sid=${voice.speakerId} elapsedRealtime=$startedAt")
-            val preparedText = checkNotNull(frontend).prepare(segment)
-            val audio = readyModel.generateWithConfigAndCallback(
-                text = preparedText,
-                config = GenerationConfig(
-                    sid = voice.speakerId,
-                    speed = 1f,
-                    silenceScale = 0.2f,
-                ),
-                // JNI requires invoke(float[]) -> Integer; an indy lambda only exposes invoke(Object).
-                callback = object : (FloatArray) -> Int {
-                    override fun invoke(samples: FloatArray): Int = if (!closed && jobContext.isActive) 1 else 0
-                },
-            )
-            jobContext.ensureActive()
-            if (closed) throw CancellationException("Engine closed")
-            check(audio.samples.isNotEmpty()) { "这段文字没有生成声音，请重试或换一处开始" }
-            check(audio.sampleRate == 22_050) { "内置声音采样率不匹配，请重新安装" }
+            // Native already synthesizes separate sentences at these punctuation boundaries.
+            // Keeping those PCM boundaries lets us adjust only their edges, never guess inside speech.
+            val parts = preparedSpeech.units.mapIndexed { index, unit ->
+                jobContext.ensureActive()
+                val generated = readyModel.generateWithConfigAndCallback(
+                    text = unit.text,
+                    config = GenerationConfig(sid = voice.speakerId, speed = 1f, silenceScale = 1f),
+                    // JNI requires invoke(float[]) -> Integer rather than an indy bridge.
+                    callback = object : (FloatArray) -> Int {
+                        override fun invoke(samples: FloatArray): Int = if (!closed && jobContext.isActive) 1 else 0
+                    },
+                )
+                jobContext.ensureActive()
+                if (closed) throw CancellationException("Engine closed")
+                check(generated.samples.isNotEmpty()) { "这段文字没有生成声音，请重试或换一处开始" }
+                check(generated.sampleRate == 22_050) { "内置声音采样率不匹配，请重新安装" }
+                val natural = ReaderSpeechAudio(generated.samples, generated.sampleRate)
+                ReaderTtsProsody.prepare(natural, unit.endBoundary).also { prepared ->
+                    Log.i(TAG, "prosody chapter=${segment.chapterIndex} offset=${segment.startCharOffset} unit=$index boundary=${unit.endBoundary} rawMs=${natural.samples.size * 1000L / natural.sampleRate} preparedMs=${prepared.samples.size * 1000L / prepared.sampleRate}")
+                }
+            }
+            check(parts.isNotEmpty()) { "这段文字没有生成声音，请重试或换一处开始" }
+            val audio = ReaderSpeechAudio(FloatArray(parts.sumOf { it.samples.size }), 22_050)
+            var destination = 0
+            for (part in parts) {
+                part.samples.copyInto(audio.samples, destination)
+                destination += part.samples.size
+            }
             val completedAt = SystemClock.elapsedRealtime()
-            Log.i(TAG, "synthesisMs=${completedAt - startedAt} audioMs=${audio.samples.size.toLong() * 1000 / audio.sampleRate} chars=${segment.spokenText.length} rate=${selected.speechRate} chapter=${segment.chapterIndex} offset=${segment.startCharOffset} end=${segment.endCharOffset} sid=${voice.speakerId} processCpuMs=${Process.getElapsedCpuTime() - cpuStartedAt} elapsedRealtime=$completedAt")
+            // Diagnostic only: never trim consonants or reinterpret every quiet interval as a pause.
+            val firstSignal = audio.samples.indexOfFirst { kotlin.math.abs(it) > 0.01f }.coerceAtLeast(0)
+            val lastSignal = audio.samples.indexOfLast { kotlin.math.abs(it) > 0.01f }.coerceAtLeast(0)
+            Log.i(TAG, "synthesisMs=${completedAt - startedAt} audioMs=${audio.samples.size.toLong() * 1000 / audio.sampleRate} chars=${segment.spokenText.length} rate=${selected.speechRate} chapter=${segment.chapterIndex} offset=${segment.startCharOffset} end=${segment.endCharOffset} sid=${voice.speakerId} processCpuMs=${Process.getElapsedCpuTime() - cpuStartedAt} leadingQuietMs=${firstSignal * 1000L / audio.sampleRate} trailingQuietMs=${(audio.samples.size - 1 - lastSignal) * 1000L / audio.sampleRate} boundary=${segment.endBoundary} elapsedRealtime=$completedAt")
             ReaderSpeechAudio(audio.samples, audio.sampleRate)
         }
 
@@ -197,22 +244,41 @@ class OfflineReaderTtsEngine(
         pitch: Float,
     ) {
         awaitPlaybackAllowed(generation)
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT), sampleRate / 5 * 4))
-            .build()
-        fun logPlayback(event: String) {
-            Log.i(TAG, "$event utterance=$utteranceId chapter=${segment.chapterIndex} offset=${segment.startCharOffset} chars=${segment.spokenText.length} elapsedRealtime=${SystemClock.elapsedRealtime()}")
+        val output = synchronized(audioLock) {
+            ensureCurrent(generation)
+            audioOutput ?: run {
+                val created = AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT), sampleRate / 5 * 4))
+                    .build()
+                if (created.state != AudioTrack.STATE_INITIALIZED) {
+                    created.release()
+                    error("无法打开音频输出，请重试")
+                }
+                AudioOutput(created).also {
+                    audioOutput = it
+                    Log.i(TAG, "trackBuilt utterance=$utteranceId session=${created.audioSessionId} elapsedRealtime=${SystemClock.elapsedRealtime()}")
+                }
+            }
         }
+        val track = output.track
+        val startFrame = output.writtenFrames
+        val endFrame = startFrame + samples.size
+        fun playedFrames(): Long = synchronized(audioLock) {
+            ensureCurrent(generation)
+            output.playedFrames()
+        }
+        fun logPlayback(event: String) {
+            Log.i(TAG, "$event utterance=$utteranceId chapter=${segment.chapterIndex} offset=${segment.startCharOffset} chars=${segment.spokenText.length} session=${track.audioSessionId} startFrame=$startFrame endFrame=$endFrame playedFrame=${playedFrames()} elapsedRealtime=${SystemClock.elapsedRealtime()}")
+        }
+        var completed = false
         try {
-            logPlayback("trackBuilt")
             synchronized(audioLock) {
                 ensureCurrent(generation)
-                check(track.state == AudioTrack.STATE_INITIALIZED) { "无法打开音频输出，请重试" }
-                activeTrack = track
                 activeTrackUtterance = utteranceId
+                // The preceding unit is drained before changing parameters on this shared track.
                 track.playbackParams = track.playbackParams
                     .setPitch(pitch.coerceIn(0.8f, 1.2f))
                     .setSpeed(speechRate.coerceIn(0.5f, 2f))
@@ -220,20 +286,8 @@ class OfflineReaderTtsEngine(
             }
             var offset = 0
             var announced = false
-            while (offset < samples.size) {
-                currentCoroutineContext().ensureActive()
-                awaitPlaybackAllowed(generation)
-                val written = track.write(samples, offset, minOf(sampleRate / 20, samples.size - offset), AudioTrack.WRITE_BLOCKING)
-                ensureCurrent(generation)
-                check(written >= 0) { "音频输出已中断，请继续或重新开始" }
-                // A concurrent pause may interrupt a blocking write without accepting more frames.
-                if (written == 0) {
-                    delay(10)
-                    continue
-                }
-                offset += written
-                reportResumedPlayback(track)
-                if (!announced && track.playbackHeadPosition > 0) {
+            suspend fun announceIfStarted(head: Long) {
+                if (!announced && head > startFrame) {
                     announced = true
                     logPlayback("playStart")
                     notifyWhilePlaying(generation) {
@@ -242,20 +296,32 @@ class OfflineReaderTtsEngine(
                     }
                 }
             }
-            var lastHead = -1
-            var lastAdvancedAt = playbackClockMillis()
-            while (track.playbackHeadPosition < samples.size) {
+            while (offset < samples.size) {
+                currentCoroutineContext().ensureActive()
                 awaitPlaybackAllowed(generation)
-                val head = track.playbackHeadPosition
-                reportResumedPlayback(track)
-                if (!announced && head > 0) {
-                    announced = true
-                    logPlayback("playStart")
-                    notifyWhilePlaying(generation) {
-                        callback.onUtteranceStarted(utteranceId)
-                        callback.onUtteranceRangeStart(utteranceId, 0, segment.spokenText.length)
-                    }
+                val written = track.write(samples, offset, minOf(sampleRate / 20, samples.size - offset), AudioTrack.WRITE_BLOCKING)
+                ensureCurrent(generation)
+                check(written >= 0) { "音频输出已中断，请继续或重新开始" }
+                if (written == 0) {
+                    delay(10)
+                    continue
                 }
+                offset += written
+                synchronized(audioLock) {
+                    ensureCurrent(generation)
+                    output.writtenFrames += written
+                }
+                reportResumedPlayback(track)
+                announceIfStarted(playedFrames())
+            }
+            var lastHead = -1L
+            var lastAdvancedAt = playbackClockMillis()
+            while (true) {
+                awaitPlaybackAllowed(generation)
+                val head = playedFrames()
+                reportResumedPlayback(track)
+                announceIfStarted(head)
+                if (head >= endFrame) break
                 if (head != lastHead) {
                     lastHead = head
                     lastAdvancedAt = playbackClockMillis()
@@ -263,26 +329,18 @@ class OfflineReaderTtsEngine(
                 check(playbackClockMillis() - lastAdvancedAt < 5_000) { "音频播放停滞，请继续或重新开始" }
                 delay(10)
             }
-            if (!announced) {
-                logPlayback("playStart")
-                notifyWhilePlaying(generation) {
-                    callback.onUtteranceStarted(utteranceId)
-                    callback.onUtteranceRangeStart(utteranceId, 0, segment.spokenText.length)
-                }
-            }
             logPlayback("playEnd")
+            completed = true
         } finally {
             synchronized(audioLock) {
-                if (activeTrack === track) {
-                    activeTrack = null
-                    activeTrackUtterance = null
-                    resumeCheckpoint = null
+                if (audioOutput === output) {
+                    if (completed) {
+                        segmentDrained = true
+                        activeTrackUtterance = null
+                        resumeCheckpoint = null
+                    } else releaseAudioOutput()
                 }
-                runCatching { track.pause() }
-                track.flush()
-                track.release()
             }
-            logPlayback("trackReleased")
         }
     }
 
@@ -310,10 +368,10 @@ class OfflineReaderTtsEngine(
             val pending = focusPauseGate ?: return false
             try {
                 activeTrack?.let { track ->
-                    resumeCheckpoint = ResumeCheckpoint(
-                        requireNotNull(activeTrackUtterance), track.audioSessionId,
-                        track.playbackHeadPosition, SystemClock.elapsedRealtime(),
-                    )
+                    resumeCheckpoint = activeTrackUtterance?.let { id ->
+                        ResumeCheckpoint(id, track.audioSessionId,
+                            requireNotNull(audioOutput).playedFrames(), SystemClock.elapsedRealtime())
+                    }
                     track.play()
                 }
             } catch (_: IllegalStateException) {
@@ -345,7 +403,7 @@ class OfflineReaderTtsEngine(
     private fun reportResumedPlayback(track: AudioTrack) = synchronized(audioLock) {
         val checkpoint = resumeCheckpoint ?: return@synchronized
         if (activeTrack !== track || focusPauseGate != null) return@synchronized
-        val frame = track.playbackHeadPosition
+        val frame = requireNotNull(audioOutput).playedFrames()
         if (frame > checkpoint.frame) {
             val now = SystemClock.elapsedRealtime()
             Log.i(TAG, "focusResumed utterance=${checkpoint.utteranceId} session=${checkpoint.sessionId} frame=$frame elapsedRealtime=$now resumeDelayMs=${now - checkpoint.requestedAt}")
@@ -372,14 +430,22 @@ class OfflineReaderTtsEngine(
         epoch.incrementAndGet()
         playbackJob?.cancel()
         playbackJob = null
-        synchronized(audioLock) {
-            activeTrack?.let { track ->
-                runCatching { track.pause() }
-                runCatching { track.flush() }
-            }
-            activeTrack = null
-            activeTrackUtterance = null
-            resumeCheckpoint = null
+        synchronized(audioLock) { releaseAudioOutput() }
+    }
+
+    /** Caller owns audioLock; stale playback jobs must never release a successor's output. */
+    private fun releaseAudioOutput() {
+        val output = audioOutput
+        audioOutput = null
+        activeTrackUtterance = null
+        resumeCheckpoint = null
+        segmentDrained = true
+        output?.track?.let { track ->
+            val session = track.audioSessionId
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+            runCatching { track.release() }
+            Log.i(TAG, "trackReleased session=$session elapsedRealtime=${SystemClock.elapsedRealtime()}")
         }
     }
 
@@ -421,7 +487,21 @@ class OfflineReaderTtsEngine(
         }
     }
 
-    private data class ResumeCheckpoint(val utteranceId: String, val sessionId: Int, val frame: Int, val requestedAt: Long)
+    private data class ResumeCheckpoint(val utteranceId: String, val sessionId: Int, val frame: Long, val requestedAt: Long)
+
+    private class AudioOutput(val track: AudioTrack) {
+        var writtenFrames = 0L
+        private var previousHead = 0L
+        private var headEpoch = 0L
+
+        // AudioTrack exposes an unsigned 32-bit counter, not an utterance-relative offset.
+        fun playedFrames(): Long {
+            val head = track.playbackHeadPosition.toLong() and 0xffff_ffffL
+            if (head < previousHead) headEpoch += 1L shl 32
+            previousHead = head
+            return headEpoch + head
+        }
+    }
 
     companion object {
         private const val TAG = "OfflineReaderTts"

@@ -108,6 +108,34 @@ class ReaderOfflineVoiceTest {
             assertTrue("The prepared sentence must still use the actual audio route", secondAudioActive)
             assertEquals("Changing playback speed must consume the prepared PCM without synthesizing it again", 2,
                 events().lineSequence().count { it.contains("synthesisStart ") })
+            assertEquals("Consecutive prepared audio must reuse the same AudioTrack even when its playback speed changes", 1,
+                events().lineSequence().count { it.contains("trackBuilt ") })
+            assertEquals("The completed track must remain available until the listening session ends", 0,
+                events().lineSequence().count { it.contains("trackReleased ") })
+            val playbackEvents = events()
+            fun frameEvent(kind: String, id: String): Map<String, Long> {
+                val line = playbackEvents.lineSequence().single { it.contains("$kind utterance=$id ") }
+                return listOf("session", "startFrame", "endFrame", "playedFrame").associateWith { field ->
+                    requireNotNull(Regex("\\b$field=(\\d+)").find(line)) { "Missing $field in $line" }
+                        .groupValues[1].toLong()
+                }
+            }
+            val firstStart = frameEvent("playStart", firstId)
+            val firstEnd = frameEvent("playEnd", firstId)
+            val secondStart = frameEvent("playStart", secondId)
+            val secondEnd = frameEvent("playEnd", secondId)
+            assertEquals("The first utterance starts from the new track's zero frame", 0L, firstStart.getValue("startFrame"))
+            assertEquals("Prepared audio continues at the preceding audio's last frame",
+                firstEnd.getValue("endFrame"), secondStart.getValue("startFrame"))
+            for ((start, end) in listOf(firstStart to firstEnd, secondStart to secondEnd)) {
+                assertEquals(firstStart.getValue("session"), start.getValue("session"))
+                assertEquals(start.getValue("session"), end.getValue("session"))
+                assertEquals(start.getValue("startFrame"), end.getValue("startFrame"))
+                assertEquals(start.getValue("endFrame"), end.getValue("endFrame"))
+                assertTrue("Started must follow real frame consumption", start.getValue("playedFrame") > start.getValue("startFrame"))
+                assertTrue("Completed must wait for every frame in this utterance", end.getValue("playedFrame") >= end.getValue("endFrame"))
+                assertTrue("Each utterance must retain a positive frame span", end.getValue("endFrame") > start.getValue("startFrame"))
+            }
             val firstPlaybackMs = firstCompletedAt - firstStartedAt
             val secondPlaybackMs = secondCompletedAt - secondStartedAt
             assertTrue("Both callbacks must span real playback", firstPlaybackMs > 1_000 && secondPlaybackMs > 500)

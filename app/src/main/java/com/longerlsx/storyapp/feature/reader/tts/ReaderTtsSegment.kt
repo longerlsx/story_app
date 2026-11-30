@@ -7,6 +7,9 @@ data class ReaderTtsSegment(
     val spokenText: String,
     val spokenCharSourceRanges: List<ReaderTtsCharacterRange> = emptyList(),
     val numberReadingHints: List<ReaderTtsNumberReadingHint> = emptyList(),
+    val endBoundary: ReaderTtsEndBoundary = ReaderTtsEndBoundary.NONE,
+    /** Full-chapter decoration decisions survive resumed and chunked speech. */
+    val decorationAlreadyClassified: Boolean = false,
 ) {
     /** Callback offsets are UTF-16 indices, just like Android and the source chapter. */
     fun sourceRangeForSpokenRange(start: Int, end: Int): ReaderTtsCharacterRange {
@@ -25,6 +28,8 @@ data class ReaderTtsSegment(
         )
     }
 }
+
+enum class ReaderTtsEndBoundary { NONE, WEAK, CLAUSE, SENTENCE, PARAGRAPH }
 
 /** A bounded reading instruction for a visible fragment, never a copy of the surrounding chapter. */
 data class ReaderTtsNumberReadingHint(

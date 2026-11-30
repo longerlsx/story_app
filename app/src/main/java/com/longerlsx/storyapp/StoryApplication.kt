@@ -67,7 +67,9 @@ class StoryApplication : Application() {
         FileAnchorStore(filesDir)
     }
 
-    val listeningProgressStore by lazy { ListeningProgressStore(filesDir) }
+    val listeningProgressStore by lazy {
+        ListeningProgressStore(filesDir, CoroutineScope(applicationScope.coroutineContext + Dispatchers.IO))
+    }
 
     val readerSettingsStore by lazy {
         ReaderSettingsStore(

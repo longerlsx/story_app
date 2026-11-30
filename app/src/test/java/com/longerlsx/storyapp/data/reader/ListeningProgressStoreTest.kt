@@ -12,13 +12,83 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ListeningProgressStoreTest {
+    @Test
+    fun queuedCheckpointsAreImmediatelyRecoverableAndFlushInEventOrderIncludingBackwardSeek() = runTest {
+        val root = Files.createTempDirectory("story-listening-queued").toFile()
+        try {
+            val store = ListeningProgressStore(root, writeScope = backgroundScope)
+            val session = store.beginSession()
+            val first = ListeningProgress("a", "甲", 3, 90, "第三章", 1L)
+            store.enqueue(first, session)
+            val earlier = first.copy(chapterIndex = 1, charOffset = 5, chapterTitle = "第一章", updatedAt = 2L)
+            store.enqueue(earlier, session)
+
+            assertEquals(earlier, store.loadLast())
+            assertTrue("提交进度不能等待磁盘线程", !root.resolve("listening-progress.properties").exists())
+            runCurrent()
+            store.awaitPendingWrites()
+            assertEquals(earlier, ListeningProgressStore(root).loadLast())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aLateOldSessionCannotReplaceTheNewStartAndThePreviousBookStillGetsSaved() = runTest {
+        val root = Files.createTempDirectory("story-listening-session-order").toFile()
+        try {
+            val store = ListeningProgressStore(root, writeScope = backgroundScope)
+            val old = store.beginSession()
+            val previous = ListeningProgress("a", "甲", 3, 90, "第三章", 1L)
+            store.enqueue(previous, old)
+            val current = store.beginSession()
+            val start = ListeningProgress("b", "乙", 0, 2, "开头", 2L)
+            store.enqueue(start, current)
+            assertNull(store.enqueue(previous.copy(charOffset = 300, updatedAt = 3L), old))
+
+            runCurrent()
+            store.awaitPendingWrites()
+            val restored = ListeningProgressStore(root)
+            assertEquals(start, restored.loadLast())
+            assertEquals(previous, restored.load("a"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aQueuedDiskFailureRemainsVisibleAndCanBeRetriedWithoutLosingTheConfirmedPosition() = runTest {
+        val root = Files.createTempDirectory("story-listening-queued-failure").toFile()
+        try {
+            val destination = root.resolve("listening-progress.properties")
+            destination.mkdir()
+            val store = ListeningProgressStore(root, writeScope = backgroundScope)
+            val session = store.beginSession()
+            val checkpoint = ListeningProgress("a", "甲", 1, 30, "正文", 1L)
+            store.enqueue(checkpoint, session)
+            runCurrent()
+            assertTrue(runCatching { store.awaitPendingWrites() }.exceptionOrNull() is IOException)
+            assertEquals(checkpoint, store.loadLast())
+
+            destination.delete()
+            store.enqueue(checkpoint, session)
+            runCurrent()
+            store.awaitPendingWrites()
+            assertEquals(checkpoint, ListeningProgressStore(root).loadLast())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun twoBooksAndLatestCheckpointSurviveRecreationWithoutChangingReadingProgress() = runTest {
         val root = Files.createTempDirectory("story-listening-restore").toFile()

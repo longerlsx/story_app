@@ -7,6 +7,18 @@ import org.junit.Test
 class ReaderTtsSegmenterTest {
 
     @Test
+    fun paragraphBreaksRemainSpeechBoundariesEvenWhenTheTextIsShort() {
+        val segments = ReaderTtsSegmenter.segment(0, "甲。\n乙。")
+        assertEquals(listOf("甲。", "乙。"), segments.map { it.spokenText })
+        assertEquals(listOf(0 to 2, 3 to 5), segments.map { it.startCharOffset to it.endCharOffset })
+    }
+
+    @Test
+    fun dashesAndEllipsesRemainAvailableToTheSharedPunctuationPolicy() {
+        assertEquals("甲——乙……丙。", ReaderTtsSegmenter.segment(0, "甲——乙……丙。").single().spokenText)
+    }
+
+    @Test
     fun middleDotSeparatesNamesAndStandaloneMarkersNeverBecomeSpeechUnits() {
         val name = ReaderTtsSegmenter.segment(0, "伊万·彼得。").single()
         assertEquals("伊万 彼得。", name.spokenText)
@@ -24,9 +36,7 @@ class ReaderTtsSegmenterTest {
             maxChunkChars = 30,
         )
 
-        assertEquals(2, segments.size)
-        assertEquals("Hello world. This is a test.", segments[0].spokenText)
-        assertEquals("Keep going.", segments[1].spokenText)
+        assertEquals(listOf("Hello world.", "This is a test.", "Keep going."), segments.map { it.spokenText })
     }
 
     @Test
@@ -186,7 +196,7 @@ class ReaderTtsSegmenterTest {
     }
 
     @Test
-    fun removesNoisySymbolsFromSpokenTextWithoutChangingOffsets() {
+    fun keepsLiteralSymbolsForTheFrontendWithoutChangingOffsets() {
         val text = "【标题】 - 第一段*内容。"
         val segments = ReaderTtsSegmenter.segment(
             chapterIndex = 3,
@@ -195,23 +205,24 @@ class ReaderTtsSegmenterTest {
         )
 
         assertEquals(1, segments.size)
-        assertEquals("标题 第一段 内容。", segments.single().spokenText)
+        assertEquals("标题 - 第一段*内容。", segments.single().spokenText)
         assertEquals(0, segments.single().startCharOffset)
         assertEquals(text.length, segments.single().endCharOffset)
     }
 
     @Test
     fun callbackRangesMapToSourceAfterCollapsedWhitespaceAndRemovedSymbols() {
-        val segment = ReaderTtsSegmenter.segment(
+        val segments = ReaderTtsSegmenter.segment(
             chapterIndex = 3,
             text = "【你好】 \t世界。\n 下一句！",
-        ).single()
+        )
+        val segment = segments.first()
 
-        assertEquals("你好 世界。 下一句！", segment.spokenText)
+        assertEquals(listOf("你好 世界。", "下一句！"), segments.map { it.spokenText })
         assertEquals(ReaderTtsCharacterRange(1, 3), segment.sourceRangeForSpokenRange(0, 2))
         assertEquals(ReaderTtsCharacterRange(3, 6), segment.sourceRangeForSpokenRange(2, 3))
         assertEquals(ReaderTtsCharacterRange(6, 8), segment.sourceRangeForSpokenRange(3, 5))
-        assertEquals(ReaderTtsCharacterRange(11, 15), segment.sourceRangeForSpokenRange(7, 11))
+        assertEquals(ReaderTtsCharacterRange(11, 15), segments.last().sourceRangeForSpokenRange(0, 4))
     }
 
     @Test
@@ -324,5 +335,98 @@ class ReaderTtsSegmenterTest {
         assertEquals(ReaderTtsCharacterRange(38, 40), segments.last().sourceRangeForSpokenRange(2, 3))
         assertEquals(ReaderTtsCharacterRange(40, 41), segments.last().sourceRangeForSpokenRange(3, 4))
         assertEquals(ReaderTtsCharacterRange(41, 43), segments.last().sourceRangeForSpokenRange(4, 5))
+    }
+
+    @Test
+    fun aNaturalSentenceCrossesTheTargetWithoutCuttingItsFinalChineseWord() {
+        val first = "甲".repeat(39) + "阳光。"
+        val segments = ReaderTtsSegmenter.segment(0, first + "下句。", maxChunkChars = 80, targetChunkChars = 40)
+        assertEquals(listOf(first, "下句。"), segments.map { it.spokenText })
+        assertEquals(42, segments.first().endCharOffset)
+        assertEquals(ReaderTtsEndBoundary.SENTENCE, segments.first().endBoundary)
+    }
+
+    @Test
+    fun aLongSentenceUsesChineseWordBoundariesAtTheTargetAndHardLimit() {
+        for ((prefixSize, target) in listOf(39 to 40, 79 to 80)) {
+            val prefix = "甲".repeat(prefixSize)
+            val text = prefix + "阳光" + "乙".repeat(81)
+            val boundaries = ReaderTtsTextBoundaries.codePoints(text).copy(
+                wordEnds = intArrayOf(prefixSize, prefixSize + 2, text.length),
+            )
+            val segments = ReaderTtsSegmenter.segment(0, text, maxChunkChars = 80,
+                targetChunkChars = target, boundaries = boundaries)
+            assertEquals(prefix, segments.first().spokenText)
+            assertEquals(text, segments.joinToString("") { it.spokenText })
+            assertTrue(segments.none { it.endCharOffset == prefixSize + 1 })
+            assertTrue(segments.all { it.spokenText.codePointCount(0, it.spokenText.length) <= 80 })
+        }
+    }
+
+    @Test
+    fun aLongSentenceChoosesANearbyClauseAndKeepsItsBoundaryMeaning() {
+        val first = "甲".repeat(35) + "，"
+        val segments = ReaderTtsSegmenter.segment(0, first + "乙".repeat(60) + "。",
+            maxChunkChars = 80, targetChunkChars = 40)
+        assertEquals(first, segments.first().spokenText)
+        assertEquals(ReaderTtsEndBoundary.WEAK, segments.first().endBoundary)
+    }
+
+    @Test
+    fun closingQuotesAndPunctuationRunsStayWithTheirSentenceBeforeTheParagraph() {
+        val segments = ReaderTtsSegmenter.segment(0, "他说：“回来？！”\n然后离开。",
+            maxChunkChars = 80, targetChunkChars = 40)
+        assertEquals(listOf("他说：“回来？！”", "然后离开。"), segments.map { it.spokenText })
+        assertEquals(ReaderTtsEndBoundary.PARAGRAPH, segments.first().endBoundary)
+        assertEquals(9, segments.first().endCharOffset)
+    }
+
+    @Test
+    fun headingMarkersAreSilentWithoutDiscardingLiteralHashesOnTheFollowingLine() {
+        val segments = ReaderTtsSegmenter.segment(0, "### 标题\n按#键。")
+        assertEquals(listOf("标题", "按#键。"), segments.map { it.spokenText })
+        assertEquals(ReaderTtsCharacterRange(4, 6), segments.first().sourceRangeForSpokenRange(0, 2))
+        assertEquals(ReaderTtsEndBoundary.PARAGRAPH, segments.first().endBoundary)
+    }
+
+    @Test
+    fun asciiEllipsesAreClausesButASinglePeriodBeforeChineseEndsTheSentence() {
+        val segments = ReaderTtsSegmenter.segment(0, "甲...乙.丙。")
+        assertEquals(listOf("甲...乙.", "丙。"), segments.map { it.spokenText })
+        assertEquals(ReaderTtsEndBoundary.SENTENCE, segments.first().endBoundary)
+        val ellipsis = ReaderTtsSegmenter.segment(0, "甲...乙", maxChunkChars = 4).first()
+        assertEquals("甲...", ellipsis.spokenText)
+        assertEquals(ReaderTtsEndBoundary.CLAUSE, ellipsis.endBoundary)
+    }
+
+    @Test
+    fun unicodeParagraphSeparatorsKeepParagraphAndHeadingMeanings() {
+        val segments = ReaderTtsSegmenter.segment(0, "前文\u2028### 标题\u2029正文。")
+        assertEquals(listOf("前文", "标题", "正文。"), segments.map { it.spokenText })
+        assertEquals(listOf(ReaderTtsEndBoundary.PARAGRAPH, ReaderTtsEndBoundary.PARAGRAPH,
+            ReaderTtsEndBoundary.SENTENCE), segments.map { it.endBoundary })
+        assertEquals(ReaderTtsCharacterRange(7, 9), segments[1].sourceRangeForSpokenRange(0, 2))
+    }
+
+    @Test
+    fun suppliedCharacterClustersAreNeverSplitEvenWhenOneExceedsTheBound() {
+        val text = "甲a\u0301乙"
+        val boundaries = ReaderTtsTextBoundaries(intArrayOf(1, 3, 4), intArrayOf(1, 3, 4))
+        val segments = ReaderTtsSegmenter.segment(0, text, maxChunkChars = 1, boundaries = boundaries)
+        assertEquals(listOf("甲", "a\u0301", "乙"), segments.map { it.spokenText })
+        assertEquals(listOf(0 to 1, 1 to 3, 3 to 4), segments.map { it.startCharOffset to it.endCharOffset })
+        val resumed = ReaderTtsSegmenter.segment(0, text, startCharOffset = 2, boundaries = boundaries).single()
+        assertEquals(1, resumed.startCharOffset)
+        assertEquals("a\u0301乙", resumed.spokenText)
+    }
+
+    @Test
+    fun oneVeryLongCombiningSequenceStillConsumesItsWholeSourceExactlyOnce() {
+        val text = "a" + "\u0301".repeat(100)
+        val segments = ReaderTtsSegmenter.segment(0, text, maxChunkChars = 80, targetChunkChars = 40,
+            boundaries = ReaderTtsTextBoundaries(intArrayOf(101), intArrayOf(101)))
+        assertEquals(1, segments.size)
+        assertEquals(101, segments.single().endCharOffset)
+        assertEquals(text, segments.single().spokenText)
     }
 }

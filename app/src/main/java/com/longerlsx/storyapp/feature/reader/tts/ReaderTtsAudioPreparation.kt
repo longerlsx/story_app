@@ -9,19 +9,34 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal data class ReaderSpeechAudio(val samples: FloatArray, val sampleRate: Int)
+internal sealed interface ReaderPreparedAudio
+internal data class ReaderSpeechAudio(val samples: FloatArray, val sampleRate: Int) : ReaderPreparedAudio
+/** Content was consumed without asking the synthesizer to manufacture an empty waveform. */
+internal data object ReaderSkippedAudio : ReaderPreparedAudio
 
 internal class ReaderTtsAudioPreparation(
     private val scope: CoroutineScope,
-    private val generate: suspend (ReaderTtsSegment, ReaderTtsSettings) -> ReaderSpeechAudio,
+    private val isSilent: (ReaderTtsSegment) -> Boolean = { false },
+    private val generate: suspend (ReaderTtsSegment, ReaderTtsSettings) -> ReaderPreparedAudio,
 ) {
     private val lock = Any()
     private var pending = emptyList<PendingAudio>()
 
     fun prepareUpcoming(segments: List<ReaderTtsSegment>, settings: ReaderTtsSettings) {
-        val requested = segments.take(2)
+        prepareWindow(segments, settings, retainMatchingTail = false)
+    }
+
+    private fun prepareWindow(
+        segments: List<ReaderTtsSegment>,
+        settings: ReaderTtsSettings,
+        retainMatchingTail: Boolean,
+    ) {
+        val requested = segments.asSequence().filterNot(isSilent).take(2).toList()
         val keys = requested.map { synthesisKey(it, settings) }
         val (replaced, added) = synchronized(lock) {
+            // A known head may arrive before next-chapter IO. Do not discard a
+            // matching ready tail merely because that partial update knows less.
+            if (retainMatchingTail && keys.size == 1 && pending.firstOrNull()?.key == keys[0]) return
             var retained = 0
             while (retained < pending.size && retained < keys.size && pending[retained].key == keys[retained]) {
                 retained++
@@ -55,7 +70,8 @@ internal class ReaderTtsAudioPreparation(
     }
 
     fun prepareNext(segment: ReaderTtsSegment, settings: ReaderTtsSettings) {
-        prepareUpcoming(listOf(segment), settings)
+        if (isSilent(segment)) return
+        prepareWindow(listOf(segment), settings, retainMatchingTail = true)
     }
 
     suspend fun takeForPlayback(
@@ -63,8 +79,9 @@ internal class ReaderTtsAudioPreparation(
         settings: ReaderTtsSettings,
         playbackRate: Float,
         initialNextSegment: (suspend () -> ReaderTtsSegment?)? = null,
-    ): ReaderSpeechAudio {
+    ): ReaderPreparedAudio {
         val current = take(segment, settings)
+        if (current !is ReaderSpeechAudio) return current
         val playbackMillis = current.samples.size * 1_000.0 / current.sampleRate / playbackRate.coerceIn(0.5f, 2f)
         // A conservative startup rule for tiny heads, not a prediction of device throughput.
         // Ordinary starts and previews never request the extra chapter IO or await another PCM.
@@ -86,7 +103,9 @@ internal class ReaderTtsAudioPreparation(
         return current
     }
 
-    suspend fun take(segment: ReaderTtsSegment, settings: ReaderTtsSettings): ReaderSpeechAudio {
+    suspend fun take(segment: ReaderTtsSegment, settings: ReaderTtsSettings): ReaderPreparedAudio {
+        // A source-only unit must not evict the audible successor prepared past it.
+        if (isSilent(segment)) return ReaderSkippedAudio
         val key = synthesisKey(segment, settings)
         val (prepared, obsolete) = synchronized(lock) {
             val first = pending.firstOrNull()
@@ -121,6 +140,8 @@ internal class ReaderTtsAudioPreparation(
     private fun synthesisKey(segment: ReaderTtsSegment, settings: ReaderTtsSettings) = SynthesisKey(
         spokenText = segment.spokenText,
         numberReadingHints = segment.numberReadingHints,
+        endBoundary = segment.endBoundary,
+        decorationAlreadyClassified = segment.decorationAlreadyClassified,
         voiceName = settings.voiceName,
         speechRate = settings.speechRate,
     )
@@ -128,8 +149,10 @@ internal class ReaderTtsAudioPreparation(
     private data class SynthesisKey(
         val spokenText: String,
         val numberReadingHints: List<ReaderTtsNumberReadingHint>,
+        val endBoundary: ReaderTtsEndBoundary,
+        val decorationAlreadyClassified: Boolean,
         val voiceName: String?,
         val speechRate: Float,
     )
-    private data class PendingAudio(val key: SynthesisKey, val audio: Deferred<Result<ReaderSpeechAudio>>)
+    private data class PendingAudio(val key: SynthesisKey, val audio: Deferred<Result<ReaderPreparedAudio>>)
 }

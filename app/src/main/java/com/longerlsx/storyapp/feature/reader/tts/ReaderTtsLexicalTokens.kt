@@ -47,7 +47,9 @@ internal object ReaderTtsLexicalTokens {
         while (cursor < text.length) {
             val signedStart = text[cursor] in "+-" && (text.getOrNull(cursor + 1).isAsciiDigit() ||
                 text.getOrNull(cursor + 1) == '.' && text.getOrNull(cursor + 2).isAsciiDigit())
-            val fractionalStart = text[cursor] == '.' && text.getOrNull(cursor + 1).isAsciiDigit()
+            // A trailing dot in an ellipsis is punctuation, never a decimal prefix.
+            val fractionalStart = text[cursor] == '.' && text.getOrNull(cursor - 1) != '.' &&
+                text.getOrNull(cursor + 1).isAsciiDigit()
             if (!text[cursor].isAsciiLetterOrDigit() && !signedStart && !fractionalStart) {
                 cursor++
                 continue
@@ -186,6 +188,7 @@ internal object ReaderTtsLexicalTokens {
     private fun innerSeparatorEnd(text: String, index: Int): Int {
         val before = text.getOrNull(index - 1)
         if (before == null || !before.isAsciiLetterOrDigit()) return index
+        if (text[index] == '.' && text.getOrNull(index + 1) == '.') return index
         if (before.isAsciiDigit()) {
             var rangeEnd = index
             // Keep percentage expressions intact for SEPARATED fallback; they are not numeric ranges.

@@ -7,6 +7,9 @@ interface ReaderTtsEngine {
 
     fun applySettings(settings: ReaderTtsSettings)
 
+    /** Read-only content check for bounded startup lookahead; never synthesizes or consumes. */
+    fun hasSpeech(segment: ReaderTtsSegment): Boolean = true
+
     fun speak(
         utteranceId: String,
         segment: ReaderTtsSegment,
@@ -19,7 +22,7 @@ interface ReaderTtsEngine {
         initialNextSegment: suspend () -> ReaderTtsSegment?,
     ): Boolean = speak(utteranceId, segment)
 
-    /** Keep at most the next short unit ready; it must never start playing on its own. */
+    /** Ensure this head is ready without discarding an already matching prepared tail. Never plays. */
     fun prepareNext(segment: ReaderTtsSegment) = Unit
 
     /** Prepare up to two future units without playing; older engines retain one-unit behavior. */
@@ -47,6 +50,9 @@ interface ReaderTtsEngine {
         )
 
         fun onUtteranceCompleted(utteranceId: String)
+
+        /** An unreadable source unit was consumed; no audio started or completed. */
+        fun onUtteranceSkipped(utteranceId: String) = onUtteranceCompleted(utteranceId)
 
         fun onUtteranceError(
             utteranceId: String,

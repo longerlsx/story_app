@@ -22,9 +22,12 @@ internal enum class ReaderPrimaryActionSlot {
 internal fun resetStoryAppState(context: Context) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val application = context.applicationContext as? StoryApplication
+    application?.resetReaderTtsRuntimeForTests()
+    instrumentation.waitForIdleSync()
     runBlocking {
         application?.awaitLibraryReady()
         application?.readerSettingsStore?.awaitPendingWrites()
+        application?.listeningProgressStore?.awaitPendingWrites()
     }
     File(context.filesDir, "books").deleteRecursively()
     File(context.filesDir, "reader-anchors.properties").delete()
@@ -36,7 +39,6 @@ internal fun resetStoryAppState(context: Context) {
             application.readerSettingsStore.save(ReaderSettings())
             application.readerSettingsStore.awaitPendingWrites()
         }
-        application.resetReaderTtsRuntimeForTests()
     }
     instrumentation.waitForIdleSync()
 }

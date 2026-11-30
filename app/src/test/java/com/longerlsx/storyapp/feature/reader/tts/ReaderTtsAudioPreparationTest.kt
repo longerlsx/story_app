@@ -14,12 +14,105 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReaderTtsAudioPreparationTest {
+    private val ReaderPreparedAudio.samples get() = (this as ReaderSpeechAudio).samples
+    private val ReaderPreparedAudio.sampleRate get() = (this as ReaderSpeechAudio).sampleRate
     private val next = ReaderTtsSegment(2, 40, 44, "下一句话")
     private val settings = ReaderTtsSettings(voiceName = "male-a", speechRate = 1f)
+
+    @Test
+    fun preparingTheKnownHeadWhileLoadingAChapterKeepsItsAlreadyReadyTail() = runTest {
+        val tail = next.copy(spokenText = "邻章正文。")
+        val generated = mutableListOf<String>()
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+            generated += segment.spokenText
+            ReaderSpeechAudio(floatArrayOf(0.5f), 22_050)
+        }
+        preparation.prepareUpcoming(listOf(next, tail), settings)
+        runCurrent()
+        preparation.prepareNext(next, settings)
+        preparation.prepareUpcoming(listOf(next, tail), settings)
+        runCurrent()
+        preparation.take(next, settings)
+        preparation.take(tail, settings)
+        assertEquals(listOf(next.spokenText, tail.spokenText), generated)
+    }
+
+    @Test
+    fun aShortHeadKeepsItsReadyAudibleSuccessorAcrossSilentSourceUnits() = runTest {
+        val head = next.copy(spokenText = "早。")
+        val silent = next.copy(spokenText = "🙂")
+        val silentAgain = silent.copy(startCharOffset = 50)
+        val audible = next.copy(spokenText = "这是一句远长于开头的真实正文。")
+        var audibleCalls = 0
+        val preparation = ReaderTtsAudioPreparation(backgroundScope, isSilent = { it.spokenText == "🙂" }) { segment, _ ->
+            when (segment.spokenText) {
+                "🙂" -> ReaderSkippedAudio
+                audible.spokenText -> {
+                    audibleCalls++
+                    ReaderSpeechAudio(FloatArray(8_000), 1_000)
+                }
+                else -> ReaderSpeechAudio(FloatArray(900), 1_000)
+            }
+        }
+        preparation.takeForPlayback(head, settings, 1f) { audible }
+        assertEquals(1, audibleCalls)
+        preparation.prepareUpcoming(listOf(silent, silentAgain, audible), settings)
+        runCurrent()
+        assertSame(ReaderSkippedAudio, preparation.take(silent, settings))
+        assertSame(ReaderSkippedAudio, preparation.take(silentAgain, settings))
+        assertEquals(8_000, preparation.take(audible, settings).samples.size)
+        assertEquals("Silent source consumption must not evict and regenerate the startup buffer", 1, audibleCalls)
+    }
+
+    @Test
+    fun literalHashContextCannotReuseAHeadingMarkersDifferentSpeech() = runTest {
+        val literal = next.copy(spokenText = "# 键。", decorationAlreadyClassified = true)
+        val heading = literal.copy(decorationAlreadyClassified = false)
+        val frontend = ReaderTtsChineseFrontend("井号键。".codePoints().toArray().toSet())
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+            val text = (frontend.prepare(segment) as ReaderTtsPreparedText.Speech).text
+            ReaderSpeechAudio(floatArrayOf(if (text.contains("井号")) 1f else 2f), 22_050)
+        }
+        preparation.prepareNext(literal, settings)
+        runCurrent()
+        assertEquals(2f, preparation.take(heading, settings).samples.single(), 0f)
+    }
+
+    @Test
+    fun unreadablePreparedUnitIsConsumedWithoutStartupLookahead() = runTest {
+        var calls = 0
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { _, _ ->
+            calls++
+            ReaderSkippedAudio
+        }
+        preparation.prepareNext(next, settings)
+        runCurrent()
+        val result = preparation.takeForPlayback(next, settings, 1.3f) {
+            error("A skipped unit must not use the tiny-audio startup barrier")
+        }
+        assertSame(ReaderSkippedAudio, result)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun skippedPrefetchKeepsTheFollowingReadableAudioAvailable() = runTest {
+        val following = next.copy(spokenText = "继续读这句话。")
+        var calls = 0
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+            calls++
+            if (segment == next) ReaderSkippedAudio else ReaderSpeechAudio(floatArrayOf(0.5f), 22_050)
+        }
+        preparation.prepareUpcoming(listOf(next, following), settings)
+        runCurrent()
+        assertSame(ReaderSkippedAudio, preparation.take(next, settings))
+        assertArrayEquals(floatArrayOf(0.5f), preparation.take(following, settings).samples, 0f)
+        assertEquals(2, calls)
+    }
 
     @Test
     fun identicalDigitsFromAModelAndAQuantityNeverReuseDifferentReadings() = runTest {

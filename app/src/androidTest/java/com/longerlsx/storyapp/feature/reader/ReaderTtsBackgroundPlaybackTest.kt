@@ -71,6 +71,86 @@ class ReaderTtsBackgroundPlaybackTest {
     }
 
     @Test
+    fun skippedHeadNeverStartsPlaybackAndTheFirstAudibleChapterStillUsesStartupBuffering() {
+        val book = seedBook("silent-head", "无声开头", listOf("第1章" to "Ω", "第2章" to "真正的正文。"))
+        engineHarness.holdStartAt(0, 0)
+        ActivityScenario.launch<MainActivity>(mainIntent()).use {
+            startPlaybackFor(book.id, book.title, 0, 0, "第1章")
+            val engine = engineHarness.awaitSpokenSegment(0, 0)
+            waitForPlaybackState(ReaderTtsSessionState.STARTING)
+            assertNull(application.readerTtsController.playbackSnapshot.currentSegment)
+            assertEquals(0, runBlocking { application.listeningProgressStore.load(book.id) }?.charOffset)
+
+            engine.skipCurrent()
+            engineHarness.awaitSpokenSegment(1, 0)
+            waitForPlaybackState(ReaderTtsSessionState.PLAYING)
+            assertEquals(2, engine.initialStartCount)
+            assertEquals(1, application.readerTtsController.playbackSnapshot.currentSegment?.chapterIndex)
+            engine.complete()
+            waitForPlaybackState(ReaderTtsSessionState.STOPPED_AT_BOOK_END)
+            val end = runBlocking { application.listeningProgressStore.load(book.id) }
+            assertEquals(1, end?.chapterIndex)
+            assertEquals(6, end?.charOffset)
+            assertEquals(true, end?.completed)
+        }
+    }
+
+    @Test
+    fun silentSourceUnitsDoNotReplaceTheTwoAudiblePrefetchSlots() {
+        val book = seedBook("silent-prefetch", "空段预取", listOf(
+            "第1章" to "开头。\nΩ。\nΩ。\n后续正文。", "第2章" to "邻章正文。",
+        ))
+        ActivityScenario.launch<MainActivity>(mainIntent()).use {
+            startPlaybackFor(book.id, book.title, 0, 0, "第1章")
+            val engine = engineHarness.awaitSpokenSegment(0, 0)
+            waitForPlaybackState(ReaderTtsSessionState.PLAYING)
+
+            engine.awaitPreparedWindow(1f, listOf(0 to 10, 1 to 0))
+            assertEquals("已知后句应先准备，不等邻章组成完整窗口", listOf(0 to 10), engine.firstPreparedLocations)
+            assertEquals("预取不能消费原文", 0,
+                runBlocking { application.listeningProgressStore.load(book.id) }?.charOffset)
+            assertEquals(1, engine.speakCount)
+        }
+    }
+
+    @Test
+    fun aSkippedCallbackArrivingAfterPauseCannotConsumeOrAdvanceTheSilentHead() {
+        val book = seedBook("paused-silent-head", "暂停空段", listOf("第1章" to "Ω", "第2章" to "之后的正文。"))
+        engineHarness.holdStartAt(0, 0)
+        ActivityScenario.launch<MainActivity>(mainIntent()).use {
+            startPlaybackFor(book.id, book.title, 0, 0, "第1章")
+            val engine = engineHarness.awaitSpokenSegment(0, 0)
+            val stale = engine.skipForCurrentUtterance()
+            context.startService(ReaderTtsIntentFactory.pauseService(context))
+            waitForPlaybackState(ReaderTtsSessionState.PAUSED_BY_USER)
+            stale()
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+
+            assertEquals(1, engine.speakCount)
+            assertEquals(ReaderTtsSessionState.PAUSED_BY_USER, application.readerTtsController.playbackState)
+            assertEquals(0, runBlocking { application.listeningProgressStore.load(book.id) }?.charOffset)
+            context.startService(ReaderTtsIntentFactory.resumeService(context))
+            engineHarness.awaitSpokenSegment(0, 0)
+            waitForPlaybackState(ReaderTtsSessionState.STARTING)
+            assertEquals(0, engine.lastSpokenSegment?.chapterIndex)
+        }
+    }
+
+    @Test
+    fun entirelySilentChaptersCompleteAtTheActualLastSourceOffset() {
+        val book = seedBook("silent-book", "全空书", listOf("第1章" to "【】", "第2章" to "--**"))
+        ActivityScenario.launch<MainActivity>(mainIntent()).use {
+            startPlaybackFor(book.id, book.title, 0, 0, "第1章")
+            waitForPlaybackState(ReaderTtsSessionState.STOPPED_AT_BOOK_END)
+            val end = runBlocking { application.listeningProgressStore.load(book.id) }
+            assertEquals(1, end?.chapterIndex)
+            assertEquals(4, end?.charOffset)
+            assertEquals(true, end?.completed)
+            assertNull(engineHarness.currentEngineOrNull())
+        }
+    }
+
+    @Test
     fun pauseAfterRangeStartsReplaysUnfinishedSentenceInsteadOfSkippingIt() {
         val book = seedBook("range-pause", "范围暂停", listOf("第1章" to "第一句还没听完。"))
         ActivityScenario.launch<MainActivity>(mainIntent()).use {
@@ -861,6 +941,11 @@ private class ControlledReaderTtsEngineHarness {
     private var initializeLatch: CountDownLatch? = null
     @Volatile private var startupBufferGate: CompletableDeferred<Unit>? = null
     @Volatile private var nextSpeakFailure: Triple<Int, Int, String>? = null
+    @Volatile private var heldStarts = emptySet<Pair<Int, Int>>()
+
+    fun holdStartAt(chapterIndex: Int, startCharOffset: Int) {
+        heldStarts = heldStarts + (chapterIndex to startCharOffset)
+    }
 
     fun failNextSpeakAt(chapterIndex: Int, startCharOffset: Int, message: String) {
         nextSpeakFailure = Triple(chapterIndex, startCharOffset, message)
@@ -887,6 +972,7 @@ private class ControlledReaderTtsEngineHarness {
             callback = callback,
             generation = generation,
             startupBufferGate = { startupBufferGate },
+            holdStart = { (it.chapterIndex to it.startCharOffset) in heldStarts },
             takeSpeakFailure = { segment ->
                 nextSpeakFailure?.takeIf {
                     it.first == segment.chapterIndex && it.second == segment.startCharOffset
@@ -948,6 +1034,7 @@ private class ControlledReaderTtsEngine(
     private val awaitInitialize: suspend () -> Unit,
     private val startupBufferGate: () -> CompletableDeferred<Unit>?,
     private val takeSpeakFailure: (ReaderTtsSegment) -> String?,
+    private val holdStart: (ReaderTtsSegment) -> Boolean,
 ) : ReaderTtsEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var startupBufferJob: Job? = null
@@ -967,7 +1054,11 @@ private class ControlledReaderTtsEngine(
         private set
     @Volatile var speakCount = 0
         private set
+    @Volatile var initialStartCount = 0
+        private set
     @Volatile private var preparedWindow: Pair<ReaderTtsSettings, List<Pair<Int, Int>>>? = null
+    @Volatile var firstPreparedLocations: List<Pair<Int, Int>>? = null
+        private set
 
     override suspend fun initialize(): Result<List<ReaderTtsVoiceOption>> {
         awaitInitialize()
@@ -996,9 +1087,16 @@ private class ControlledReaderTtsEngine(
         assertEquals(expected, settings)
     }
 
+    override fun prepareNext(segment: ReaderTtsSegment) = prepareUpcoming(listOf(segment))
+
     override fun prepareUpcoming(segments: List<ReaderTtsSegment>) {
-        preparedWindow = settings to segments.map { it.chapterIndex to it.startCharOffset }
+        val locations = segments.map { it.chapterIndex to it.startCharOffset }
+        if (firstPreparedLocations == null) firstPreparedLocations = locations
+        preparedWindow = settings to locations
     }
+
+    override fun hasSpeech(segment: ReaderTtsSegment): Boolean =
+        segment.spokenText.any { it != 'Ω' && it != '。' && !it.isWhitespace() }
 
     fun awaitPreparedWindow(speechRate: Float, locations: List<Pair<Int, Int>>, voiceName: String? = null) {
         val deadline = System.currentTimeMillis() + 3_000
@@ -1018,6 +1116,7 @@ private class ControlledReaderTtsEngine(
         segment: ReaderTtsSegment,
         initialNextSegment: suspend () -> ReaderTtsSegment?,
     ): Boolean {
+        initialStartCount++
         val gate = startupBufferGate() ?: return speak(utteranceId, segment)
         startupBufferJob = scope.launch {
             startupNextSegment = initialNextSegment()
@@ -1048,6 +1147,7 @@ private class ControlledReaderTtsEngine(
             return true
         }
         lastSpokenSegment = segment
+        if (holdStart(segment)) return true
         callback.onUtteranceStarted(utteranceId)
         return true
     }
@@ -1065,6 +1165,13 @@ private class ControlledReaderTtsEngine(
 
     fun complete() {
         callback.onUtteranceCompleted(requireNotNull(activeUtteranceId))
+    }
+
+    fun skipCurrent() = callback.onUtteranceSkipped(requireNotNull(activeUtteranceId))
+
+    fun skipForCurrentUtterance(): () -> Unit {
+        val id = requireNotNull(activeUtteranceId)
+        return { callback.onUtteranceSkipped(id) }
     }
 
     fun completionForCurrentUtterance(): () -> Unit {
