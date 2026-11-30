@@ -182,8 +182,8 @@ class ReaderOfflineVoiceTest {
         val engine = withContext(Dispatchers.Main) { application.createReaderTtsEngine(callback) }
         try {
             val voices = withTimeout(60_000) { engine.initialize().getOrThrow() }
-            assertEquals("The shared model exposes the two accepted speakers",
-                listOf("piper:aishell3:ssb1020", "piper:aishell3:ssb0863"), voices.map { it.name })
+            assertEquals("The shared model exposes only the selected speaker",
+                listOf("piper:aishell3:ssb1448"), voices.map { it.name })
             val text = InstrumentationRegistry.getArguments().getString("text")
                 ?: "他推开窗，看见远处的山林。今天是九月二十日，约好的时间是下午三点半。"
             val acceptedAt = SystemClock.elapsedRealtime()

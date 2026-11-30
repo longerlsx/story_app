@@ -2,29 +2,28 @@
 
 本页维护当前接入的语音资源、前端契约、固定摘要和准备入口。产品功能与验收结论由[当前状态](../current-state.md)维护；选型和历史样音见[10月21日调查第14、15节](../superpowers/specs/2026-10-21-offline-tts-landscape.md#14-10月22日现成piper六男声同文试听)，替换范围见[10月22日讨论](../superpowers/specs/2026-10-22-piper-listening-replacement.md)。
 
-**2026-10-22状态：Piper资源与App接线已完成，正在进行正式播放验收；资源检查完成不代表完整前端听感或手机温耗已验收。** 本页记录依赖身份，不提前宣称候选交付完成。此前ZipVoice配置和证据保留在本页历史节。
+**2026-11-10状态：复用现有Piper资源，按用户要求将C/F替换为唯一音色SSB1448。** 本页维护资源身份及当前前端契约，当前接入和交付状态见[项目概览](../current-state.md)。10月24日符号与停顿优化的构建、实录及交付结论保留在[当轮实施记录](../superpowers/plans/2026-10-24-listening-symbols-and-pauses.md)；此前ZipVoice配置和证据保留在本页历史节。
 
-## 当前接入：一份Piper模型、C/F两个声音
+## 当前接入：一份Piper模型、唯一音色SSB1448
 
-使用社区 `writeAPoemForYou/piper-voices-zh-AISHELL-3` 已训练的174说话人拼音模型，共享一份权重，仅开放用户确认的两个声音，C为默认。不训练、不使用参考录音、不加载运行时G2PW，不使用在线语音服务。
+使用社区 `writeAPoemForYou/piper-voices-zh-AISHELL-3` 已训练的174说话人拼音模型，复用一份权重，当前仅开放11月10日接入的SSB1448，并作为默认。用户后续否定了它与参考录音的相似听感，重新选声状态以[项目概览](../current-state.md)为准。不训练、不使用参考录音、不加载运行时G2PW，不使用在线语音服务。
 
 | 声音 | 发音人／SID | 持久化标识 |
 | --- | --- | --- |
-| C · SSB1020，默认 | SSB1020／30 | `piper:aishell3:ssb1020` |
-| F · SSB0863 | SSB0863／151 | `piper:aishell3:ssb0863` |
+| SSB1448，唯一默认音色 | SSB1448／127 | `piper:aishell3:ssb1448` |
 
-此处C是10月22日六男声试听中的SSB1020，不是此前公开样音编号C的超文。174声模型本身没有变成两声模型；限制的是App可选项。旧值、空值和未知音色由[内置音色表](../../app/src/main/java/com/longerlsx/storyapp/core/model/ReaderBundledVoices.kt)解析到C，不为此修改书籍或进度格式。
+SSB1448是11月10日参考录音筛选中的候选1；10月22日开放的C（SSB1020／SID30）和F（SSB0863／SID151）已从App选项移除。174声模型本身没有裁剪；限制的是App可选项。旧C/F、其他旧值、空值和未知音色由[内置音色表](../../app/src/main/java/com/longerlsx/storyapp/core/model/ReaderBundledVoices.kt)解析到SSB1448，不为此修改书籍或进度格式，也不强制改变已有语速、音调或定时。
 
 | 参数 | 本轮接线配置 |
 | --- | --- |
 | 推理运行库 | sherpa-onnx Android 1.13.8，CPU，`numThreads=2`；未因换声升级AAR |
 | 模型资源目录 | `piper-zh-cn-aishell3-v1`，一份自包含ONNX；不再单独接Vocos |
 | 输出采样率 | 22,050Hz、单声道；引擎检查实际返回采样率 |
-| 生成参数 | `noiseScale=0.333`、`noiseScaleW=0.333`、`lengthScale=1`；`GenerationConfig.speed=1`、`silenceScale=0.2` |
+| 生成参数 | `noiseScale=0.333`、`noiseScaleW=0.333`、`lengthScale=1`；`GenerationConfig.speed=1`、`silenceScale=1`；应用仅按明确语义单元调整PCM首尾停顿 |
 | 用户速度／音调 | 自然1×合成后，由现有AudioTrack播放端应用语速和独立音调；不叠加Piper原生加速 |
 | 前端 | App规范化及覆盖检查 → sherpa `CharacterLexicon`静态词典；不配置原生`ruleFsts`或eSpeak数据目录 |
 
-实际接线由[OfflineReaderTtsEngine](../../app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/OfflineReaderTtsEngine.kt)维护。两个SID共用模型初始化；自然语音缓存、任务身份、取消及原文进度沿用现有链路。两线程是当前候选配置，不是已证明的手机最优线程数；桌面41条词典初筛不能替代完整前端的成本和手机长听验证。
+实际接线由[OfflineReaderTtsEngine](../../app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/OfflineReaderTtsEngine.kt)维护。SSB1448沿用同一模型初始化；自然语音缓存、任务身份、取消及原文进度沿用现有链路。两线程是当前候选配置，不是已证明的手机最优线程数；桌面41条词典初筛不能替代完整前端的成本和手机长听验证。
 
 ## 中文前端与资源契约
 
@@ -43,13 +42,19 @@ version=1  has_espeak=0  has_g2pw=1  n_speakers=174  sample_rate=22050
 
 ### 数字、混排和未命中
 
-[中文前端](../../app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseFrontend.kt)在模型调用前处理合成输入；[数字规范化](../../app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseNumberNormalizer.kt)由App负责，不与原生FST重复转换。数量、日期／时刻、年份、号码和型号等规则属于本轮实现与回归范围，尚不能从资源检查推定已经读对。正文中的数字必须转换为明确读法或进入整段错误路径，不能把`1`至`5`等原始字符交给音素token回退。
+[中文前端](../../app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseFrontend.kt)在模型调用前处理合成输入；[数字规范化](../../app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseNumberNormalizer.kt)由App负责，不与原生FST重复转换。数量、日期／时刻、年份、号码和型号先保留原文语境，再展开明确读法；不能把`1`至`5`等原始字符交给音素token回退，也不能先删除未知符号把两边数字拼成新数量。资源覆盖检查不证明任意语境都读对。
 
 ASCII字母先小写、相邻字母加空格，例如`AI → a i`、`CPU → c p u`，再使用显式字母名称词条。[CharacterLexicon加载词典](https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.8/sherpa-onnx/csrc/character-lexicon.cc#L264-L315)会强制将词条键转为小写，但不对输入执行同样转换，因此大小写必须在App侧统一。另一个边界是sherpa的[SplitUtf8及MergeCharactersIntoWords](https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.8/sherpa-onnx/csrc/text-utils.cc#L316-L399)会把连续ASCII字母合并成整词；仅添加单字母词条仍可能未命中。26个名称是普通话近似，例如A对应`Ø ei 1 _`，F对应`Ø ai 4 _ f u 2 _`；英文单词也逐字母兜底，不承诺自然英语发音。字母名称辨识度仍需实际核听。
 
-`支持码点表`与最终词典同源：`supported-codepoints.txt`仅收录已通过音素／PAD检查的单字符词项，每行一个大写十六进制码点，最少4位、升序，共20,942项。它不从tokens表提取：小写`a`至`z`只因显式字母名称词项进入覆盖表，声调数字与`_^$`均不收录。App规范化后的可读字符必须在此表内；引号、括号等明确列出的排版分隔符另行处理，其余未知可读正文使整段失败，不播放剩余内容后确认整段完成。
+`支持码点表`与最终词典同源：`supported-codepoints.txt`仅收录已通过音素／PAD检查的单字符词项，每行一个大写十六进制码点，最少4位、升序，共20,942项。它不从tokens表提取：小写`a`至`z`只因显式字母名称词项进入覆盖表，声调数字与`_^$`均不收录。App先解释符号，再以覆盖表兜底：`#`正文读“井号”，明确标题或整行装饰按原文行语境略过；能可靠分解的拉丁字母变体归一化，其余未知内容局部跳过并保留两侧分隔。可读正文继续，不再因一个未覆盖字符整段失败。
 
-这一检查不能省略：[CharacterLexicon](https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.8/sherpa-onnx/csrc/character-lexicon.cc)本身有忽略OOV及同名token回退分支。词语未命中而单字可读时仍可逐字朗读；只存在于短语、没有单字词项的字符先保守拒绝，不再实现一套分词器。规范化只改变合成输入，`ReaderTtsSegment`、完成确认和恢复始终保留原文偏移；错误、空音频及过时结果不能自动推进听书位置。这些接缝的App运行验证由本轮实施记录维护。
+这一检查不能省略：[CharacterLexicon](https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.8/sherpa-onnx/csrc/character-lexicon.cc)本身有忽略OOV及同名token回退分支。词语未命中而单字可读时仍可逐字朗读；没有单字词项的字符局部略过，不猜读音。没有可发声词元时返回`NoSpeech`，不生成空PCM；仅消费到此范围时确认原文位置。真正的合成错误、有效正文生成空音频及过时结果不能自动推进。规范化只改变合成输入，`ReaderTtsSegment`、完成确认和恢复保留原文UTF-16偏移。
+
+### 分段、停顿与输出
+
+正式分段使用Android ICU字符组合与词边界：目标40、正常上限80原文码点，80内完整自然句优先，过长时依次选标点、词边界和完整字符组合；数字型号词法保护及内部起读提示继续有效。纯标点与未知片段不占两个可播放预取槽；缓存身份包含正文、数字提示、边界、装饰分类语境和音色。
+
+前端保留弱停顿、分句、句末和段落等级，同时把标点转换为固定native实际识别的形式。模型自然1×生成每个语义小句，`ReaderTtsProsody`只调整连续首尾低电平，完整保留内部波形；实际规则与校准证据见[实施记录](../superpowers/plans/2026-10-24-listening-symbols-and-pauses.md)。连续会话复用AudioTrack并按累计帧确认开始与结束，用户语速、音调在下一段生效。完成位置先同步确认，再由应用持有的串行写队列持久化，下一段不等待磁盘；暂停、停止和完成保留必要落盘。
 
 ### 静态词典的能力边界
 

@@ -65,9 +65,9 @@ class ReaderTtsSettingsSheetTest {
     }
 
     @Test
-    fun voiceChoicesForwardStableNamesAndKeepOtherSettingsWhenSwitching() {
+    fun singleVoiceStaysSelectedAndRepeatedTapsDoNotChangeSettings() {
         val original = ReaderTtsSettings(
-            voiceName = "piper:aishell3:ssb1020", speechRate = 1.45f, pitch = 0.9f,
+            voiceName = "piper:aishell3:ssb1448", speechRate = 1.45f, pitch = 0.9f,
             timerPreset = ReaderTtsTimerPreset.Countdown(30),
         )
         var settings by mutableStateOf(original)
@@ -82,17 +82,12 @@ class ReaderTtsSettingsSheetTest {
                 )
             }
         }
-        composeRule.onNodeWithContentDescription("C · SSB1020").performScrollTo().assertIsSelected().performClick()
-        composeRule.onNodeWithContentDescription("F · SSB0863").assertIsNotSelected().performClick()
-        composeRule.onNodeWithContentDescription("F · SSB0863").assertIsSelected().performClick()
+        composeRule.onNodeWithContentDescription("SSB1448").performScrollTo().assertIsSelected().performClick()
+        composeRule.onNodeWithContentDescription("SSB1448").assertIsSelected().performClick()
+        composeRule.onAllNodesWithText("C · SSB1020").assertCountEquals(0)
+        composeRule.onAllNodesWithText("F · SSB0863").assertCountEquals(0)
         composeRule.runOnIdle {
-            assertEquals(listOf("piper:aishell3:ssb0863"), voices)
-            assertEquals(original.copy(voiceName = "piper:aishell3:ssb0863"), settings)
-        }
-        composeRule.onNodeWithContentDescription("C · SSB1020").assertIsNotSelected().performClick()
-        composeRule.onNodeWithContentDescription("C · SSB1020").assertIsSelected()
-        composeRule.runOnIdle {
-            assertEquals(listOf("piper:aishell3:ssb0863", "piper:aishell3:ssb1020"), voices)
+            assertTrue(voices.isEmpty())
             assertEquals(original, settings)
         }
     }

@@ -205,9 +205,9 @@ class ReaderTtsBackgroundPlaybackTest {
 
     @Test
     fun rapidVoiceChangesKeepCurrentParametersAndUseTheLatestVoiceAcrossChapters() {
-        val voiceC = ReaderTtsSettings(voiceName = "piper:aishell3:ssb1020", speechRate = 1.45f)
-        val voiceF = voiceC.copy(voiceName = "piper:aishell3:ssb0863")
-        application.readerSettingsStore.save(ReaderSettings(ttsSettings = voiceC))
+        val voiceA = ReaderTtsSettings(voiceName = "test:voice-a", speechRate = 1.45f)
+        val voiceB = voiceA.copy(voiceName = "test:voice-b")
+        application.readerSettingsStore.save(ReaderSettings(ttsSettings = voiceA))
         val firstSentence = "甲".repeat(39) + "。"
         val book = seedBook("voice-preparation", "换声准备", listOf(
             "第1章" to firstSentence + "同章下一句。", "第2章" to "邻章第一句。",
@@ -217,33 +217,33 @@ class ReaderTtsBackgroundPlaybackTest {
             val engine = engineHarness.awaitSpokenSegment(0, 0)
             waitForPlaybackState(ReaderTtsSessionState.PLAYING)
             val upcoming = listOf(0 to 40, 1 to 0)
-            engine.awaitPreparedWindow(1.45f, upcoming, voiceC.voiceName)
+            engine.awaitPreparedWindow(1.45f, upcoming, voiceA.voiceName)
             val currentUtterance = engine.activeUtteranceId
             val applications = engine.settingsApplicationCount
 
-            // Dispatch both while the first unit remains active; do not wait for F to settle.
-            application.readerTtsController.applySettings(voiceF)
-            application.readerTtsController.applySettings(voiceC)
-            engine.awaitAppliedSettings(voiceC, applications + 2)
-            engine.awaitPreparedWindow(1.45f, upcoming, voiceC.voiceName)
+            // Dispatch both while the first unit remains active; do not wait for B to settle.
+            application.readerTtsController.applySettings(voiceB)
+            application.readerTtsController.applySettings(voiceA)
+            engine.awaitAppliedSettings(voiceA, applications + 2)
+            engine.awaitPreparedWindow(1.45f, upcoming, voiceA.voiceName)
             assertEquals(currentUtterance, engine.activeUtteranceId)
             assertEquals(1, engine.speakCount)
-            assertEquals(voiceC, engine.lastSpokenSettings)
+            assertEquals(voiceA, engine.lastSpokenSettings)
 
             engine.complete()
             engineHarness.awaitSpokenSegment(0, 40)
             assertEquals("同章下一句。", engine.lastSpokenSegment?.spokenText)
-            assertEquals(voiceC, engine.lastSpokenSettings)
+            assertEquals(voiceA, engine.lastSpokenSettings)
             val secondUtterance = engine.activeUtteranceId
-            application.readerTtsController.applySettings(voiceF)
-            engine.awaitPreparedWindow(1.45f, listOf(1 to 0), voiceF.voiceName)
+            application.readerTtsController.applySettings(voiceB)
+            engine.awaitPreparedWindow(1.45f, listOf(1 to 0), voiceB.voiceName)
             assertEquals(secondUtterance, engine.activeUtteranceId)
-            assertEquals(voiceC, engine.lastSpokenSettings)
+            assertEquals(voiceA, engine.lastSpokenSettings)
 
             engine.complete()
             engineHarness.awaitSpokenSegment(1, 0)
             assertEquals("邻章第一句。", engine.lastSpokenSegment?.spokenText)
-            assertEquals(voiceF, engine.lastSpokenSettings)
+            assertEquals(voiceB, engine.lastSpokenSettings)
             assertEquals(3, engine.speakCount)
         }
     }
@@ -439,9 +439,9 @@ class ReaderTtsBackgroundPlaybackTest {
 
     @Test
     fun changingVoiceWhilePausedNeverAutoplaysAndPreviewRestoresTheBookVoiceAndPosition() {
-        val voiceC = ReaderTtsSettings(voiceName = "piper:aishell3:ssb1020", speechRate = 1.45f)
-        val voiceF = voiceC.copy(voiceName = "piper:aishell3:ssb0863")
-        application.readerSettingsStore.save(ReaderSettings(ttsSettings = voiceC))
+        val voiceA = ReaderTtsSettings(voiceName = "test:voice-a", speechRate = 1.45f)
+        val voiceB = voiceA.copy(voiceName = "test:voice-b")
+        application.readerSettingsStore.save(ReaderSettings(ttsSettings = voiceA))
         val book = seedBook("preview-checkpoint", "试听续听", listOf("第1章" to "这段正文还没有听完。"))
         ActivityScenario.launch<MainActivity>(mainIntent()).use {
             startPlaybackFor(book.id, book.title, 0, 0, "第1章")
@@ -450,14 +450,14 @@ class ReaderTtsBackgroundPlaybackTest {
             val before = runBlocking { application.listeningProgressStore.load(book.id) }
             application.readerTtsController.requestPausePlayback()
             waitForPlaybackState(ReaderTtsSessionState.PAUSED_BY_USER)
-            application.readerSettingsStore.save(application.readerSettingsStore.load().copy(ttsSettings = voiceF))
-            application.readerTtsController.applySettings(voiceF)
-            engine.awaitAppliedSettings(voiceF)
+            application.readerSettingsStore.save(application.readerSettingsStore.load().copy(ttsSettings = voiceB))
+            application.readerTtsController.applySettings(voiceB)
+            engine.awaitAppliedSettings(voiceB)
             assertEquals(ReaderTtsSessionState.PAUSED_BY_USER, application.readerTtsController.playbackState)
             assertEquals("换声本身不能启动播放", 1, engine.speakCount)
             assertEquals(before, runBlocking { application.listeningProgressStore.load(book.id) })
 
-            application.readerTtsController.requestVoicePreview(voiceC)
+            application.readerTtsController.requestVoicePreview(voiceA)
             val deadline = System.currentTimeMillis() + 8_000
             while (System.currentTimeMillis() < deadline &&
                 (!application.readerTtsController.runtimeState.value.isVoicePreviewing || engine.lastSpokenSegment?.spokenText == "这段正文还没有听完。")) {
@@ -466,20 +466,20 @@ class ReaderTtsBackgroundPlaybackTest {
             assertTrue(application.readerTtsController.runtimeState.value.isVoicePreviewing)
             assertTrue(engine === engineHarness.currentEngineOrNull())
             assertFalse(engine.lastSpokenSegment?.spokenText == "这段正文还没有听完。")
-            assertEquals(voiceC, engine.lastSpokenSettings)
+            assertEquals(voiceA, engine.lastSpokenSettings)
             engine.complete()
             val finishDeadline = System.currentTimeMillis() + 3_000
             while (application.readerTtsController.runtimeState.value.isVoicePreviewing && System.currentTimeMillis() < finishDeadline) Thread.sleep(20)
             assertFalse(application.readerTtsController.runtimeState.value.isVoicePreviewing)
             assertEquals(ReaderTtsSessionState.PAUSED_BY_USER, application.readerTtsController.playbackState)
-            engine.awaitAppliedSettings(voiceF)
+            engine.awaitAppliedSettings(voiceB)
             assertEquals("试听结束不能擅自继续正文", 2, engine.speakCount)
             assertEquals(before, runBlocking { application.listeningProgressStore.load(book.id) })
             application.readerTtsController.requestResumePlayback()
             waitForPlaybackState(ReaderTtsSessionState.PLAYING)
             assertEquals("这段正文还没有听完。", engine.lastSpokenSegment?.spokenText)
             assertEquals(0, engine.lastSpokenSegment?.startCharOffset)
-            assertEquals(voiceF, engine.lastSpokenSettings)
+            assertEquals(voiceB, engine.lastSpokenSettings)
             assertEquals(3, engine.speakCount)
         }
     }
