@@ -1,0 +1,37 @@
+{
+  "id": "BUG-2026-071",
+  "title": "Completed speech PCM remains retained through chained prefetch tasks",
+  "status": "resolved",
+  "symptom": "On 2026-11-09 the user reports a system app-internal-error/crash prompt while Story App narrated in the background on Xiaomi 17 Pro. The phone, crash trace, source position, voice and rate are unavailable. The user supplied 《日化人生[科研]》. Investigation found a reproducible PCM retention defect; its relationship to that phone incident is not confirmed.",
+  "root_cause": "ReaderTtsAudioPreparation captured the preceding Deferred<Result<ReaderPreparedAudio>> in every successor async(LAZY) coroutine. Fixed coroutines 1.10.2 LazyDeferredCoroutine retains its continuation; the compiled lambda retains its preceding field after completion. Sliding [A,B] -> [B,C] -> [C,D] therefore leaves D -> C -> B -> A reachable, including each completed PCM result. The two pending slots limit preparation work but did not bound retained historical audio. This pattern predates the 2026-10-24 changes.",
+  "fix": [
+    "A successor now awaits a separate unparented CompletableDeferred<Unit> completion signal rather than the predecessor audio Deferred. invokeOnCompletion releases the sequencing signal on success, failure or cancellation before a lazy body starts. The signal does not refer to the job or PCM result.",
+    "Preserve serial synthesis, two audible future slots, cache reuse, error-on-consumption and cancellation. No model, symbol frontend, pause, voice or speed changes."
+  ],
+  "evidence": [
+    "New permanent regression runs 64 advancing windows with 66 real lazy coroutines while keeping preparation, scope and both ready successors alive. The earliest 32 PCM arrays are observed only through weak references, allowing repeated GC for up to 2 seconds. Baseline RED: expected 0 retained, actual 32. Fixed GREEN: all earliest buffers reclaimed, both ready successors still served without regenerating.",
+    "Focused preparation suite 24/24 passed; final JVM suite 438 tests, zero failures/errors/skips, followed by successful offline debug/test APK assembly and lint.",
+    "User TXT: UTF-8, 1,478,081 bytes, SHA256 50b9cdf7147e555398d4c096f4046d3fcc041c735847f96212c7cd110544ab18. Formal text-only preflight: 498475 normalized UTF-16 units, 118 chapter units (including front matter), 14419 segments, maximum source segment80, maximum prepared semantic unit52,151 NoSpeech segments. Original file has117 numbered chapter headings. No full-book native synthesis claim.",
+    "Frozen 995842e2 APK imported this TXT through the normal file picker. F/1.3x continued in background with screen off; Dalvik Heap Alloc samples were14312,24148,35565,44055KiB, the last about293s after first playStart. This upward trend supports the independently reproduced retention mechanism, but snapshots alone do not prove a general leak or the phone crash cause.",
+    "Between original-process uptime298457ms and566061ms, sampled managed Heap Alloc rises from14312 to44055KiB: approximately6.51MiB/min. A22.05kHz mono float stream at1.3x corresponds to approximately6.56MiB per playback minute. This agreement supports the retained-PCM mechanism; it is not a measurement of device-wide memory or a phone crash trace.",
+    "Final APK2e9fe046 real normal-entry F/1.3x run on the same book: first observed playback12:17:25.555, timer release12:32:25.834 (900.279s), chapters1->2, one PID6155 and AudioTrack session105;184 starts/183 completions. Managed Heap Alloc at132/313/614/847s is13009/12937/12397/12988KiB, rather than rising with every consumed segment. Native memory is not included in these managed-heap numbers. No target-process fatal/OOM/ANR/death observed in the window.",
+    "Timer cutoff follows completed chapter2/2768–2785; the next2788–2813 unit was started but not completed or confirmed. Saved position remains2/2785, two files30s apart identical; service and listening wake lock released. Targeted real-engine cache/control tests subsequently pass3/3 (79.879s); the59-character most-English sample atF/1.3x and78-character most-semantic-units sample atC/1.45x each pass (11.749s/14.790s).",
+    "Timing qualification: total observed playback is900.279s. HOME is12:19:33 and system Asleep begins12:19:34.304, so the actual background/screen-off interval to timer release is771.530s (12m51.530s), not a full15minutes screen-off. No retest was required for this bounded retention diagnosis."
+  ],
+  "verification_limits": "The PCM-retention defect is confirmed by a failing-before/passing-after regression and a15-minute same-book real-engine playback comparison (12m52s background screen-off) on Android14 ARM64. The Xiaomi17Pro system error lacks a phone trace and remains unconfirmed; neither an OOM event nor the original phone crash was reproduced. Managed heap is not total/native memory or thermal performance. JVM full-book preflight uses codepoint fallback, while normal Android playback uses actual ICU; only selected passages and the recorded reading window were synthesized. No persistent crash-report feature was added.",
+  "failed_attempts": [],
+  "impact": "Continuous prefetch can keep already-consumed floating-point audio in the Java heap and eventually exhaust a device heap. Stopping/replacing the window may sever the chain. The defect is independent of a particular novel symbol; a text-only coverage pass cannot detect it.",
+  "tags": [
+    "android",
+    "tts",
+    "prefetch",
+    "memory-retention",
+    "pcm",
+    "background",
+    "resolved"
+  ],
+  "confidence": 0.99,
+  "created_at": "2026-11-09",
+  "updated_at": "2026-11-09",
+  "delivery": "app/build/outputs/listening-crash-20261109/daliamao-listening-memory-fix-20261109-arm64.apk; SHA256 2e9fe046559d5625ed317a39fbb6913d6daa3abc4227284a5e882beb6a28d392; source HEAD a5e8047 plus retained working-tree changes and this narrow fix; not committed or pushed."
+}

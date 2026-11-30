@@ -2,6 +2,7 @@ package com.longerlsx.storyapp.feature.reader.tts
 
 import com.longerlsx.storyapp.core.model.ReaderTtsSettings
 import com.longerlsx.storyapp.core.model.ReaderTtsTimerPreset
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -23,6 +24,40 @@ class ReaderTtsAudioPreparationTest {
     private val ReaderPreparedAudio.sampleRate get() = (this as ReaderSpeechAudio).sampleRate
     private val next = ReaderTtsSegment(2, 40, 44, "下一句话")
     private val settings = ReaderTtsSettings(voiceName = "male-a", speechRate = 1f)
+
+    @Test
+    fun slidingPreparationWindowReleasesConsumedPcmWhileKeepingReadySuccessors() = runTest {
+        val segments = List(66) { index -> next.copy(spokenText = "第${index}句正文") }
+        val generated = mutableListOf<WeakReference<FloatArray>>()
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { _, _ ->
+            val samples = FloatArray(16_384).also { it[0] = generated.size.toFloat() }
+            generated += WeakReference(samples)
+            ReaderSpeechAudio(samples, 22_050)
+        }
+        preparation.prepareUpcoming(segments.take(2), settings)
+        runCurrent()
+        repeat(64) { index ->
+            assertEquals(index.toFloat(), preparation.take(segments[index], settings).samples[0], 0f)
+            preparation.prepareUpcoming(segments.subList(index + 1, index + 3), settings)
+            runCurrent()
+        }
+        assertEquals("Each advancing window generates only its new tail", 66, generated.size)
+
+        // Keep the preparation and its two ready successors alive. Only weak
+        // references remain in this test to old PCM; do not clear the product
+        // cache or cancel its scope to make reclamation artificially succeed.
+        val consumed = generated.take(32)
+        val deadline = System.nanoTime() + 2_000_000_000L
+        while (consumed.any { it.get() != null } && System.nanoTime() < deadline) {
+            System.gc()
+            Thread.sleep(25)
+        }
+        assertEquals("A sliding two-unit window must not retain a chain of previously consumed PCM",
+            0, consumed.count { it.get() != null })
+        assertEquals(64f, preparation.take(segments[64], settings).samples[0], 0f)
+        assertEquals(65f, preparation.take(segments[65], settings).samples[0], 0f)
+        assertEquals("Reclaiming old PCM must leave both ready successors cached", 66, generated.size)
+    }
 
     @Test
     fun preparingTheKnownHeadWhileLoadingAChapterKeepsItsAlreadyReadyTail() = runTest {

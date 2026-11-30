@@ -2,6 +2,7 @@ package com.longerlsx.storyapp.feature.reader.tts
 
 import com.longerlsx.storyapp.core.model.ReaderTtsSettings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -45,11 +46,15 @@ internal class ReaderTtsAudioPreparation(
             val replaced = pending.drop(retained)
             for (index in retained until requested.size) {
                 val segment = requested[index]
-                val preceding = next.lastOrNull()?.audio
+                // A successor needs only completion, never its predecessor's PCM.
+                // LAZY retains its coroutine captures even after completion, so
+                // linking audio Deferreds here would keep every consumed buffer.
+                val preceding = next.lastOrNull()?.finished
+                val finished = CompletableDeferred<Unit>()
                 // LAZY prevents even an immediate dispatcher from generating under the lock.
                 val audio = scope.async(start = CoroutineStart.LAZY) {
                     // Finish the first unit before generating the second, without waiting for playback.
-                    preceding?.join()
+                    preceding?.await()
                     currentCoroutineContext().ensureActive()
                     try {
                         Result.success(generate(segment, settings))
@@ -60,7 +65,10 @@ internal class ReaderTtsAudioPreparation(
                         Result.failure(failure)
                     }
                 }
-                next += PendingAudio(keys[index], audio)
+                // Also release the sequencing gate on failure or cancellation
+                // before a LAZY body starts. The signal has no audio/job parent.
+                audio.invokeOnCompletion { finished.complete(Unit) }
+                next += PendingAudio(keys[index], audio, finished)
             }
             pending = next
             replaced to next.drop(retained)
@@ -154,5 +162,9 @@ internal class ReaderTtsAudioPreparation(
         val voiceName: String?,
         val speechRate: Float,
     )
-    private data class PendingAudio(val key: SynthesisKey, val audio: Deferred<Result<ReaderPreparedAudio>>)
+    private data class PendingAudio(
+        val key: SynthesisKey,
+        val audio: Deferred<Result<ReaderPreparedAudio>>,
+        val finished: CompletableDeferred<Unit>,
+    )
 }

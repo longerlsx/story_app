@@ -130,6 +130,7 @@ This is mandatory for both:
 | BUG-2026-068 | Numeric ranges with a tilde block Piper narration | resolved | `tts`, `piper`, `chinese-numbers`, `text-normalization`, `segmentation` | [BUG-2026-068-piper-number-range-blocks-narration.json](BUG-2026-068-piper-number-range-blocks-narration.json) |
 | BUG-2026-069 | Unclassified symbols such as # block a whole Piper narration unit | resolved | `tts`, `piper`, `symbols`, `text-normalization` | [BUG-2026-069-piper-unclassified-symbol-blocks-narration.json](BUG-2026-069-piper-unclassified-symbol-blocks-narration.json) |
 | BUG-2026-070 | Piper narration may suppress punctuation pauses while splitting continuous Chinese words | resolved | `tts`, `piper`, `prosody`, `segmentation` | [BUG-2026-070-piper-punctuation-and-word-boundaries.json](BUG-2026-070-piper-punctuation-and-word-boundaries.json) |
+| BUG-2026-071 | Completed speech PCM remains retained through chained prefetch tasks | resolved | `tts`, `prefetch`, `memory-retention`, `background` | [BUG-2026-071-tts-prefetch-retains-consumed-pcm.json](BUG-2026-071-tts-prefetch-retains-consumed-pcm.json) |
 
 ## Retrieval Hints For Future Threads
 

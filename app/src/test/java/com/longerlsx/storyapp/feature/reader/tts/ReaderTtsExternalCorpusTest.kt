@@ -11,18 +11,31 @@ import org.junit.Test
 class ReaderTtsExternalCorpusTest {
     @Test
     fun importedNovelsAlwaysAdvanceAndOnlySendSupportedSpeechToTheModel() {
-        val corpus = File("/Users/longshengxi/Downloads/小说测试集")
+        val requestedCorpus = System.getenv("STORY_TTS_CORPUS")
+        val corpus = File(requestedCorpus ?: "/Users/longshengxi/Downloads/小说测试集")
         val coverage = listOf(File("../.local-tts/assets/piper-zh-cn-aishell3-v1/supported-codepoints.txt"),
             File(".local-tts/assets/piper-zh-cn-aishell3-v1/supported-codepoints.txt")).firstOrNull { it.isFile }
-        assumeTrue("Local novels and bundled lexicon are required", corpus.isDirectory && coverage != null)
+        if (requestedCorpus != null) assertTrue("Requested corpus does not exist: $corpus", corpus.exists())
+        assumeTrue("Local novels and bundled lexicon are required", corpus.exists() && coverage != null)
         val supported = requireNotNull(coverage).readLines().map { it.toInt(16) }.toSet()
         val frontend = ReaderTtsChineseFrontend(supported)
-        val files = corpus.walkTopDown().filter { it.isFile && it.extension.equals("txt", true) }.toList()
+        val files = if (corpus.isFile) listOf(corpus) else
+            corpus.walkTopDown().filter { it.isFile && it.extension.equals("txt", true) }.toList()
         assumeTrue(files.isNotEmpty())
         var segmentCount = 0
         var chapterCount = 0
+        var longestSource = 0
+        var longestPreparedUnit = 0
+        var noSpeechCount = 0
+        val report = System.getenv("STORY_TTS_REPORT")?.let(::File)
+        val candidates = mutableMapOf<String, Pair<Int, String>>()
+        fun candidate(kind: String, score: Int, description: String) {
+            if (score > (candidates[kind]?.first ?: -1)) candidates[kind] = score to description
+        }
         for (file in files) {
-            val source = TextContentLoader().loadNormalizedText(file).normalizedText
+            val loaded = TextContentLoader().loadNormalizedText(file)
+            val source = loaded.normalizedText
+            println("TTS input: ${file.name}; charset=${loaded.charsetName}; normalizedUtf16=${source.length}")
             for ((index, chapter) in ChapterParser.parse(source).withIndex()) {
                 chapterCount++
                 val segments = ReaderTtsSegmenter.segment(index, chapter.content, maxChunkChars = 80, targetChunkChars = 40)
@@ -37,11 +50,28 @@ class ReaderTtsExternalCorpusTest {
                         segment.spokenCharSourceRanges.all { it.startCharOffset >= segment.startCharOffset &&
                             it.endCharOffset <= segment.endCharOffset && it.endCharOffset > it.startCharOffset })
                     val prepared = frontend.prepare(segment)
+                    longestSource = maxOf(longestSource, segment.spokenText.codePointCount(0, segment.spokenText.length))
                     if (prepared is ReaderTtsPreparedText.Speech) {
                         assertTrue("${file.name}: unsupported model input", prepared.text.codePoints().allMatch {
                             it in supported || Character.isWhitespace(it)
                         })
                         assertTrue("${file.name}: speech disappeared before synthesis", prepared.units.isNotEmpty())
+                        val unitLength = prepared.units.maxOf { it.text.codePointCount(0, it.text.length) }
+                        longestPreparedUnit = maxOf(longestPreparedUnit, unitLength)
+                        if (report != null) {
+                            val location = "file=${file.name}; chapterIndex=$index; title=${chapter.title}; " +
+                                "sourceRange=${segment.startCharOffset}..${segment.endCharOffset}; boundary=${segment.endBoundary}"
+                            val details = "$location\nsource=${chapter.content.substring(segment.startCharOffset, segment.endCharOffset)}" +
+                                "\nprepared=${prepared.text}\nunits=${prepared.units}\n"
+                            candidate("longestPreparedUnit", unitLength, details)
+                            candidate("mostLetters", segment.spokenText.count { it in 'a'..'z' || it in 'A'..'Z' }, details)
+                            candidate("mostDigits", segment.spokenText.count(Char::isDigit), details)
+                            candidate("mostSemanticUnits", prepared.units.size, details)
+                            if ('→' in segment.spokenText) candidate("arrow", 1, details)
+                            if ('%' in segment.spokenText || '％' in segment.spokenText) candidate("percentage", 1, details)
+                        }
+                    } else {
+                        noSpeechCount++
                     }
                     consumed = segment.endCharOffset
                     segmentCount++
@@ -52,5 +82,10 @@ class ReaderTtsExternalCorpusTest {
             }
         }
         println("TTS corpus preflight: ${files.size} books, $chapterCount chapters, $segmentCount source units; no synthesis")
+        println("TTS bounds: longestSource=$longestSource; longestPreparedUnit=$longestPreparedUnit; noSpeech=$noSpeechCount")
+        report?.apply {
+            parentFile?.mkdirs()
+            writeText(candidates.entries.joinToString("\n") { (kind, item) -> "$kind score=${item.first}\n${item.second}" })
+        }
     }
 }
