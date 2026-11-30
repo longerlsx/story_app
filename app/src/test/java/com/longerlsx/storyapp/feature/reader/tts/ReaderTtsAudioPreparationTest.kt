@@ -10,6 +10,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -24,6 +25,146 @@ class ReaderTtsAudioPreparationTest {
     private val ReaderPreparedAudio.sampleRate get() = (this as ReaderSpeechAudio).sampleRate
     private val next = ReaderTtsSegment(2, 40, 44, "下一句话")
     private val settings = ReaderTtsSettings(voiceName = "male-a", speechRate = 1f)
+
+    @Test
+    fun undoWhileTheSameSentencePlaysReusesBothTheReadyAdAndTheFollowingPcm() = runTest {
+        val ad = next.copy(spokenText = "广告。")
+        val story = next.copy(spokenText = "乙句。")
+        val generated = mutableListOf<String>()
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+            generated += segment.spokenText
+            ReaderSpeechAudio(floatArrayOf(0.5f), 22_050)
+        }
+        preparation.prepareUpcoming(listOf(ad, story), settings)
+        runCurrent()
+        preparation.prepareUpcoming(listOf(story), settings, afterRuleEdit = true)
+        runCurrent()
+        preparation.prepareUpcoming(listOf(ad, story), settings, afterRuleEdit = true)
+        runCurrent()
+        preparation.take(ad, settings)
+        preparation.take(story, settings)
+        assertEquals(listOf("广告。", "乙句。"), generated)
+    }
+
+    @Test
+    fun removingLongReadyAudioDoesNotCountItTowardsTheNewPlayableWindow() = runTest {
+        val ad = next.copy(spokenText = "广告。")
+        val story = next.copy(spokenText = "乙句。")
+        val generated = mutableListOf<String>()
+        val adPcm = ReaderSpeechAudio(FloatArray(14_000), 1_000)
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+            generated += segment.spokenText
+            if (segment == ad) adPcm else ReaderSpeechAudio(FloatArray(100), 1_000)
+        }
+        preparation.prepareUpcoming(listOf(ad, story), settings)
+        runCurrent()
+        assertEquals(listOf("广告。"), generated)
+        preparation.prepareUpcoming(listOf(story), settings, afterRuleEdit = true)
+        runCurrent()
+        assertEquals(listOf("广告。", "乙句。"), generated)
+        // At a tight handoff, the service may request the restored head before
+        // the refreshed preparation window has reached the engine.
+        assertSame(adPcm, preparation.take(ad, settings))
+        preparation.take(story, settings)
+        assertEquals(listOf("广告。", "乙句。"), generated)
+    }
+
+    @Test
+    fun expiredUndoAndAnAdvancedPlaybackHeadCannotRestoreOldAudio() = runTest {
+        val ad = next.copy(spokenText = "广告。")
+        val story = next.copy(spokenText = "乙句。")
+        var generatedAds = 0
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+            if (segment == ad) generatedAds++
+            ReaderSpeechAudio(FloatArray(100), 1_000)
+        }
+        fun prepareBoth() = preparation.prepareUpcoming(listOf(ad, story), settings, afterRuleEdit = true)
+        fun hide() = preparation.prepareUpcoming(listOf(story), settings, afterRuleEdit = true)
+        prepareBoth()
+        runCurrent()
+        hide()
+        advanceTimeBy(5_001)
+        prepareBoth()
+        runCurrent()
+        assertEquals(2, generatedAds)
+        hide()
+        preparation.take(story, settings)
+        prepareBoth()
+        runCurrent()
+        assertEquals(3, generatedAds)
+    }
+
+    @Test
+    fun validUpcomingAudioEvictsUndoPcmUnderBytePressure() = runTest {
+        val ad = next.copy(spokenText = "广告。")
+        val story = next.copy(spokenText = "乙句。")
+        val continuation = next.copy(spokenText = "后文。")
+        val generated = mutableListOf<String>()
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+            generated += segment.spokenText
+            val samples = when (segment) {
+                ad -> 1_000_000
+                continuation -> 1_600_000
+                else -> 200_000
+            }
+            ReaderSpeechAudio(FloatArray(samples), 1_000_000)
+        }
+        preparation.prepareUpcoming(listOf(ad, story), settings)
+        runCurrent()
+        preparation.prepareUpcoming(listOf(story, continuation), settings, afterRuleEdit = true)
+        runCurrent()
+        assertEquals(listOf("广告。", "乙句。", "后文。"), generated)
+        preparation.prepareUpcoming(listOf(ad, story, continuation), settings, afterRuleEdit = true)
+        runCurrent()
+        assertEquals(listOf("广告。", "乙句。", "后文。", "广告。"), generated)
+    }
+
+    @Test
+    fun ordinaryWindowReplacementStopAndVoiceChangeCannotReviveRemovedPcm() = runTest {
+        val generated = mutableListOf<String?>()
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { _, selected ->
+            generated += selected.voiceName
+            ReaderSpeechAudio(floatArrayOf(1f), 1_000)
+        }
+        fun prepare() = preparation.prepareUpcoming(listOf(next), settings, afterRuleEdit = true)
+        fun remove(ruleEdit: Boolean) = preparation.prepareUpcoming(emptyList(), settings, afterRuleEdit = ruleEdit)
+        prepare()
+        runCurrent()
+        remove(ruleEdit = false)
+        prepare()
+        runCurrent()
+        remove(ruleEdit = true)
+        preparation.clear()
+        prepare()
+        runCurrent()
+        remove(ruleEdit = true)
+        preparation.prepareUpcoming(emptyList(), settings.copy(voiceName = "male-b"))
+        prepare()
+        runCurrent()
+        assertEquals(listOf("male-a", "male-a", "male-a", "male-a"), generated)
+    }
+
+    @Test
+    fun aRestoredMissingHeadAheadOfAFullCacheCannotDeadlockStartupLookahead() = runTest {
+        val head = next.copy(spokenText = "甲。")
+        val restored = next.copy(spokenText = "这是撤销后重新出现的一句话。")
+        val tail = next.copy(spokenText = "乙。")
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+            ReaderSpeechAudio(FloatArray(if (segment == tail) 2_097_153 else 100), 22_050)
+        }
+        preparation.prepareUpcoming(listOf(head, tail), settings)
+        runCurrent()
+        val first = async {
+            preparation.takeForPlayback(head, settings, 1f) {
+                preparation.prepareUpcoming(listOf(restored, tail), settings)
+                restored
+            }
+        }
+        runCurrent()
+        assertTrue("Restore cannot make the current PCM wait for a blocked prefetch", first.isCompleted)
+        assertEquals(100, preparation.take(restored, settings).samples.size)
+        assertEquals(2_097_153, preparation.take(tail, settings).samples.size)
+    }
 
     @Test
     fun thirteenReadySecondsRefillAtOnePointFourFiveWithoutRegeneratingTheReadyAudio() = runTest {
@@ -111,6 +252,25 @@ class ReaderTtsAudioPreparationTest {
         preparation.take(next, settings)
         preparation.take(tail, settings)
         assertEquals(listOf(next.spokenText, tail.spokenText), generated)
+    }
+
+    @Test
+    fun rebuiltLocalPrefixStartsImmediatelyAndKeepsTheReadyNeighbor() = runTest {
+        val restored = next.copy(spokenText = "恢复的广告。")
+        val neighbor = next.copy(chapterIndex = 3, spokenText = "邻章。")
+        val generated = mutableListOf<String>()
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+            generated += segment.spokenText
+            ReaderSpeechAudio(floatArrayOf(1f), 22_050)
+        }
+        preparation.prepareUpcoming(listOf(next, neighbor), settings)
+        runCurrent()
+        preparation.prepareUpcoming(listOf(restored, next), settings, completeThroughChapter = 2)
+        runCurrent()
+        assertEquals(listOf(next.spokenText, neighbor.spokenText, restored.spokenText), generated)
+        preparation.prepareUpcoming(listOf(restored, next, neighbor), settings)
+        runCurrent()
+        assertEquals(3, generated.size)
     }
 
     @Test

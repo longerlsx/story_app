@@ -25,6 +25,9 @@ import com.longerlsx.storyapp.core.model.Chapter
 import com.longerlsx.storyapp.core.model.ListeningProgress
 import com.longerlsx.storyapp.core.model.ReaderTtsSettings
 import com.longerlsx.storyapp.core.model.ReaderTtsTimerPreset
+import com.longerlsx.storyapp.data.reader.TextBlockRule
+import com.longerlsx.storyapp.data.reader.TextBlockRules
+import com.longerlsx.storyapp.data.reader.TextProjection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +39,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -84,6 +88,11 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
     private var focusEpoch = 0L
     private var activeStartRequest: ReaderTtsStartRequest? = null
     private var activeQueue: List<ReaderTtsQueuedSegment> = emptyList()
+    private var activeProjection: TextProjection? = null
+    private var activeRules: List<TextBlockRule> = emptyList()
+    private var ruleRevision = 0L
+    private var ruleRefresh: Job? = null
+    private var transitionStart: ReaderTextStartLocation? = null
     private var activeScannedThrough: ReaderTtsScannedPosition? = null
     private var activeQueueIndex = 0
     private var nextChapter: Deferred<ReaderTtsChapterQueueResult>? = null
@@ -138,6 +147,8 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
             this, noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        val rules = TextBlockRules.forContext(this).rules
+        serviceScope.launch { rules.collect { applyTextRules(it.filter(TextBlockRule::enabled)) } }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -201,9 +212,9 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
     }
 
     /** Cancelling display/loading never lets an old completion mutate the next session. */
-    private fun runPlaybackOperation(operation: suspend (Long) -> Unit) {
-        if (activeStartRequest != null) freezeTimerBudget()
-        invalidatePlayback()
+    private fun runPlaybackOperation(replacingText: Boolean = false, operation: suspend (Long) -> Unit) {
+        if (!replacingText && activeStartRequest != null) freezeTimerBudget()
+        invalidatePlayback(keepPreparedAudio = replacingText)
         val token = playbackToken
         preparationJob = serviceScope.launch {
             try {
@@ -219,7 +230,9 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         }
     }
 
-    private suspend fun startPlayback(request: ReaderTtsStartRequest, token: Long, keepTimer: Boolean) {
+    private suspend fun startPlayback(
+        request: ReaderTtsStartRequest, token: Long, keepTimer: Boolean, replacingText: Boolean = false,
+    ) {
         // Accepted old checkpoints already have their place in the application writer;
         // late callbacks from that session cannot enqueue over this explicit new start.
         enqueueConfirmedProgress()
@@ -228,7 +241,9 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         progressNeedsEnqueue = false
         activeStartRequest = request
         pausedResumeLocation = ReaderTextStartLocation(request.chapterIndex, request.charOffset)
+        transitionStart = pausedResumeLocation
         activeQueue = emptyList()
+        activeProjection = null
         activeScannedThrough = null
         activeQueueIndex = 0
         sessionHasStartedAudio = false
@@ -243,7 +258,12 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         if (!keepTimer) remainingTimerMillis = activeSettings.timerPreset.toInitialTimerMillis()
         controller.updateRemainingTimerMillis(remainingTimerMillis)
         refreshNotification()
-        val queue = loadChapterQueue(request.bookId, requireNotNull(pausedResumeLocation))
+        var revision: Long
+        var queue: ReaderTtsChapterQueueResult
+        do {
+            revision = ruleRevision
+            queue = loadChapterQueue(request.bookId, requireNotNull(pausedResumeLocation))
+        } while (revision != ruleRevision)
         if (!isCurrent(token)) return
         if (queue.segments.isEmpty()) {
             queue.scannedThrough?.let { confirmLocation(it) }
@@ -251,6 +271,7 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
             return
         }
         activeQueue = queue.segments
+        activeProjection = queue.projection
         activeScannedThrough = queue.scannedThrough
         activeQueueIndex = 0
         confirmLocation(activeQueue.first(), activeQueue.first().segment.startCharOffset)
@@ -260,6 +281,13 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         if (!isCurrent(token)) return
         engine?.applySettings(activeSettings)
         check(requestAudioFocus()) { "无法获取音频焦点，请关闭其他播放后重试" }
+        if (replacingText) {
+            val selectedEngine = requireNotNull(engine)
+            val candidates = firstSpeechSegments(activeQueue, selectedEngine, ReaderTtsAudioPreparation.MAX_FUTURE_SEGMENTS)
+            if (!isCurrent(token)) return
+            selectedEngine.prepareAfterTextChange(candidates,
+                activeQueue.first().segment.chapterIndex.takeIf { candidates.size < ReaderTtsAudioPreparation.MAX_FUTURE_SEGMENTS })
+        }
         speakCurrentSegment(token, initialPlayback = true)
     }
 
@@ -304,25 +332,135 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         )
     }
 
-    private suspend fun loadChapterQueue(bookId: String, location: ReaderTextStartLocation): ReaderTtsChapterQueueResult =
-        withContext(Dispatchers.Default) {
-            ReaderTtsChapterQueue.load(activeChapters, location,
+    private suspend fun loadChapterQueue(bookId: String, location: ReaderTextStartLocation): ReaderTtsChapterQueueResult {
+        val rules = activeRules
+        val chapters = activeChapters
+        return withContext(Dispatchers.Default) {
+            ReaderTtsChapterQueue.load(chapters, location,
                 loadText = { chapterIndex ->
                     repository.getChapterText(bookId, chapterIndex)
                         ?: error("无法读取章节，请返回书架检查书籍")
                 },
-                segment = { chapterIndex, text, offset ->
-                    ReaderTtsSegmenter.segment(chapterIndex, text,
-                        maxChunkChars = MAX_SPEECH_CHUNK_CHARACTERS,
-                        targetChunkChars = TARGET_SPEECH_CHUNK_CHARACTERS,
-                        startCharOffset = offset,
-                        boundaries = AndroidReaderTtsTextBoundaries.analyze(text))
-                },
+                rules = rules,
+                segment = ::segmentChapter,
             )
         }
+    }
 
-    private fun prepareUpcomingAudio(token: Long, utteranceId: String) {
-        if (!isCurrent(token) || activeUtteranceId != utteranceId) return
+    private fun segmentChapter(chapterIndex: Int, text: String, offset: Int) =
+        ReaderTtsSegmenter.segment(chapterIndex, text, startCharOffset = offset,
+            maxChunkChars = MAX_SPEECH_CHUNK_CHARACTERS, targetChunkChars = TARGET_SPEECH_CHUNK_CHARACTERS,
+            boundaries = AndroidReaderTtsTextBoundaries.analyze(text))
+
+    private fun applyTextRules(rules: List<TextBlockRule>) {
+        if (rules == activeRules) return
+        activeRules = rules
+        ruleRevision++
+        ruleRefresh?.cancel()
+        ruleRefresh = null
+        nextChapter?.cancel()
+        nextChapter = null
+        val request = activeStartRequest ?: return
+        if (controller.runtimeState.value.isVoicePreviewing || !controller.playbackState.isOngoingSession() ||
+            confirmedProgress?.completed == true) return
+        val current = activeQueue.getOrNull(activeQueueIndex)
+        val id = activeUtteranceId
+        val old = activeProjection
+        if (current == null || old == null || id == null) {
+            // An initial chapter load retries if its revision changes. Paused sessions
+            // reload at their recoverable source position when playback is requested.
+            if (controller.playbackState.isPausedSession()) {
+                checkPausedBookEnd(request, rules)
+                return
+            }
+            if (activeQueue.isEmpty()) return
+            val location = transitionStart ?: currentRecoverableLocation() ?: return
+            restartForRules(request, location)
+            return
+        }
+        val token = playbackToken
+        val pendingStart = transitionStart
+        ruleRefresh = serviceScope.launch {
+            try {
+                val updated = withContext(Dispatchers.Default) { TextProjection(old.raw, rules) }
+                if (!isCurrent(token) || id != activeUtteranceId) return@launch
+                val segment = current.segment
+                // A scheduled but not yet audible head may have skipped a now-restored
+                // passage between the last completed boundary and its own start.
+                val precedingChanged = pendingStart != null && (pendingStart.chapterIndex != segment.chapterIndex ||
+                    old.visibleOffset(segment.startCharOffset) - old.visibleOffset(pendingStart.charOffset) !=
+                    updated.visibleOffset(segment.startCharOffset) - updated.visibleOffset(pendingStart.charOffset))
+                if (precedingChanged || !ReaderTtsChapterQueue.retainsCurrent(segment, old, updated)) {
+                    val location = pendingStart ?: ReaderTextStartLocation(segment.chapterIndex, segment.startCharOffset)
+                    if (controller.playbackState.isPausedSession()) {
+                        pausedResumeLocation = location
+                        invalidatePlayback()
+                        if (updated.text.isBlank()) checkPausedBookEnd(request, rules)
+                    } else restartForRules(request, location)
+                    return@launch
+                }
+                val tail = withContext(Dispatchers.Default) {
+                    ReaderTtsChapterQueue.projectedSegments(segment.chapterIndex, updated, segment.endCharOffset, ::segmentChapter)
+                        .map { ReaderTtsQueuedSegment(it, current.chapterTitle) }
+                }
+                if (!isCurrent(token) || id != activeUtteranceId) return@launch
+                activeQueue = listOf(current) + tail
+                activeQueueIndex = 0
+                activeProjection = updated
+                ruleRefresh = null
+                prepareUpcomingAudio(token, id, replacingRules = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (isCurrent(token)) failPlayback(failure.message ?: "无法更新朗读正文")
+            }
+        }
+    }
+
+    /** A paused session can finish silently. Check its chapter first; other readable chapters
+     * (including ones already heard) keep the book restorable and the session paused. */
+    private fun checkPausedBookEnd(request: ReaderTtsStartRequest, rules: List<TextBlockRule>) {
+        if (rules.isEmpty()) return
+        val token = playbackToken
+        val chapterAtPause = currentRecoverableLocation()?.chapterIndex ?: request.chapterIndex
+        ruleRefresh = serviceScope.launch {
+            try {
+                val bookEnd = withContext(Dispatchers.Default) {
+                    val chapters = repository.getChapters(request.bookId)
+                    val lastChapter = chapters.maxByOrNull(Chapter::chapterIndex) ?: return@withContext null
+                    var end: ReaderTtsScannedPosition? = null
+                    for (chapter in chapters.sortedBy { it.chapterIndex != chapterAtPause }) {
+                        coroutineContext.ensureActive()
+                        val raw = repository.getChapterText(request.bookId, chapter.chapterIndex) ?: return@withContext null
+                        if (TextProjection(raw, rules).text.isNotBlank()) return@withContext null
+                        if (chapter == lastChapter) end = ReaderTtsScannedPosition(chapter.chapterIndex, raw.length, chapter.title)
+                    }
+                    end
+                } ?: return@launch
+                if (!isCurrent(token) || !controller.playbackState.isPausedSession()) return@launch
+                ruleRefresh = null
+                confirmLocation(bookEnd)
+                completeBook(token)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(TAG, "Cannot confirm whether the paused book is fully hidden", failure)
+            }
+        }
+    }
+
+    private fun restartForRules(request: ReaderTtsStartRequest, location: ReaderTextStartLocation) {
+        // The countdown already belongs to this session. Keep its real deadline
+        // while replacing an affected utterance or a pending chapter transition.
+        runPlaybackOperation(replacingText = true) { token ->
+            startPlayback(request.copy(chapterIndex = location.chapterIndex, charOffset = location.charOffset),
+                token, keepTimer = true, replacingText = true)
+        }
+    }
+
+    private fun prepareUpcomingAudio(token: Long, utteranceId: String, replacingRules: Boolean = false) {
+        if (!isCurrent(token) || activeUtteranceId != utteranceId || ruleRefresh?.isActive == true) return
+        val revision = ruleRevision
         val selectedEngine = engine ?: return
         val request = activeStartRequest ?: return
         val chapter = activeQueue.lastOrNull()?.segment?.chapterIndex ?: return
@@ -332,8 +470,10 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         serviceScope.launch {
             try {
                 val upcoming = firstSpeechSegments(remaining, selectedEngine, limit)
-                if (!isCurrent(token) || activeUtteranceId != utteranceId || engine !== selectedEngine) return@launch
-                if (upcoming.isNotEmpty()) {
+                if (!isCurrent(token) || revision != ruleRevision || activeUtteranceId != utteranceId || engine !== selectedEngine) return@launch
+                if (replacingRules) {
+                    selectedEngine.prepareAfterTextChange(upcoming, chapter.takeIf { upcoming.size < limit })
+                } else if (upcoming.isNotEmpty()) {
                     // Start this chapter's known prefix while the next chapter is loading.
                     selectedEngine.prepareUpcoming(upcoming, retainMatchingTail = upcoming.size < limit)
                 }
@@ -344,8 +484,9 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
                     coroutineContext.ensureActive()
                     return@launch
                 }
-                if (isCurrent(token) && activeUtteranceId == utteranceId && engine === selectedEngine) {
-                    selectedEngine.prepareUpcoming(upcoming + next)
+                if (isCurrent(token) && revision == ruleRevision && activeUtteranceId == utteranceId && engine === selectedEngine) {
+                    if (replacingRules) selectedEngine.prepareAfterTextChange(upcoming + next)
+                    else selectedEngine.prepareUpcoming(upcoming + next)
                 }
             } catch (_: Exception) {
                 coroutineContext.ensureActive()
@@ -380,10 +521,11 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
 
     private suspend fun initialNextSegment(token: Long, utteranceId: String): ReaderTtsSegment? =
         withContext(Dispatchers.Main.immediate) {
-            if (!isCurrent(token) || activeUtteranceId != utteranceId) return@withContext null
+            if (!isCurrent(token) || activeUtteranceId != utteranceId || ruleRefresh?.isActive == true) return@withContext null
+            val revision = ruleRevision
             val selectedEngine = engine ?: return@withContext null
             val currentChapterNext = firstSpeechSegments(activeQueue.drop(activeQueueIndex + 1), selectedEngine, 1).firstOrNull()
-            if (!isCurrent(token) || activeUtteranceId != utteranceId || engine !== selectedEngine) return@withContext null
+            if (!isCurrent(token) || revision != ruleRevision || activeUtteranceId != utteranceId || engine !== selectedEngine) return@withContext null
             if (currentChapterNext != null) return@withContext currentChapterNext
             val request = activeStartRequest ?: return@withContext null
             val chapter = activeQueue.getOrNull(activeQueueIndex)?.segment?.chapterIndex ?: return@withContext null
@@ -391,7 +533,7 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
                 // Inspect only the current and one prepared chapter. Entirely unknown
                 // chapters continue through normal Skipped consumption, not a book scan.
                 val next = firstSpeechSegments(prepareNextChapter(request.bookId, chapter).await().segments, selectedEngine, 1).firstOrNull()
-                next.takeIf { isCurrent(token) && activeUtteranceId == utteranceId && engine === selectedEngine }
+                next.takeIf { isCurrent(token) && revision == ruleRevision && activeUtteranceId == utteranceId && engine === selectedEngine }
             } catch (_: Exception) {
                 coroutineContext.ensureActive()
                 // Let the head play; the existing chapter transition reports a failed load.
@@ -428,6 +570,7 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
                 return@launch
             }
             val queued = activeQueue.getOrNull(activeQueueIndex) ?: return@launch
+            transitionStart = null
             sessionHasStartedAudio = true
             enqueueConfirmedProgress()
             controller.onPlaybackStarted()
@@ -466,7 +609,11 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
             val token = playbackToken
             // A future prepared NoSpeech unit is not consumption. A retained focus
             // pause must not let even a silent current unit advance past its start.
-            awaitRetainedAudioFocus(token)
+            // A completion that races a rule edit must consume the newly determined successor.
+            do {
+                ruleRefresh?.join()
+                awaitRetainedAudioFocus(token)
+            } while (ruleRefresh?.isActive == true)
             if (!isCurrent(token) || utteranceId != activeUtteranceId ||
                 !controller.runtimeState.value.isVoicePreviewing && !controller.playbackState.isSpeakingSession()) return@launch
             activeUtteranceId = null
@@ -483,6 +630,7 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
                 val completed = activeQueue.getOrNull(activeQueueIndex) ?: return@launch
                 Log.i(TAG, "completionStart utterance=$utteranceId chapter=${completed.segment.chapterIndex} offset=${completed.segment.startCharOffset} elapsedRealtime=${SystemClock.elapsedRealtime()}")
                 pausedResumeLocation = ReaderTextStartLocation(completed.segment.chapterIndex, completed.segment.endCharOffset)
+                transitionStart = pausedResumeLocation
                 controller.updatePlaybackSnapshot(
                     (if (skipped) ReaderTtsPlaybackSnapshot() else controller.playbackSnapshot).copy(
                         nextRecoverableCharOffset = completed.segment.endCharOffset,
@@ -507,6 +655,7 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
                     if (!isCurrent(token) || !controller.playbackState.isSpeakingSession()) return@launch
                     nextChapter = null
                     activeQueue = queue.segments
+                    activeProjection = queue.projection
                     activeScannedThrough = queue.scannedThrough
                     activeQueueIndex = 0
                     if (queue.segments.isEmpty()) {
@@ -685,6 +834,7 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
     private fun currentRecoverableLocation(): ReaderTextStartLocation? {
         // This location also represents consumed silent ranges, which deliberately
         // never create a spoken/highlighted segment in the playback snapshot.
+        transitionStart?.let { return it }
         pausedResumeLocation?.let { return it }
         val snapshot = controller.playbackSnapshot
         val segment = snapshot.currentSegment ?: return pausedResumeLocation
@@ -883,6 +1033,7 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         controller.updateRemainingTimerMillis(null)
         controller.setVoicePreviewing(false, controller.localErrorMessage)
         activeQueue = emptyList()
+        activeProjection = null
         activeScannedThrough = null
         activeQueueIndex = 0
         activeStartRequest = null
@@ -894,8 +1045,11 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         foreground = false
     }
 
-    private fun invalidatePlayback() {
+    private fun invalidatePlayback(keepPreparedAudio: Boolean = false) {
         playbackToken++
+        ruleRefresh?.cancel()
+        ruleRefresh = null
+        transitionStart = null
         focusPauseGate?.cancel()
         focusPauseGate = null
         preparationJob?.cancel()
@@ -909,7 +1063,7 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         nextChapter = null
         activeUtteranceId = null
         activeUtteranceStarted = false
-        engine?.stop()
+        if (keepPreparedAudio) engine?.interruptForTextChange() else engine?.stop()
     }
 
     private fun isCurrent(token: Long) = !destroyed && token == playbackToken

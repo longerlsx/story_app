@@ -109,7 +109,9 @@ class OfflineReaderTtsEngine(
 
     override fun applySettings(settings: ReaderTtsSettings) {
         // Speed and pitch are applied at playback; prepared natural-rate PCM remains valid.
-        this.settings = settings.copy(voiceName = ReaderBundledVoices.resolve(settings.voiceName).name)
+        val resolved = settings.copy(voiceName = ReaderBundledVoices.resolve(settings.voiceName).name)
+        if (resolved.voiceName != this.settings.voiceName) preparation.clearUndo()
+        this.settings = resolved
     }
 
     override fun prepareNext(segment: ReaderTtsSegment) {
@@ -121,6 +123,11 @@ class OfflineReaderTtsEngine(
 
     override fun prepareUpcoming(segments: List<ReaderTtsSegment>, retainMatchingTail: Boolean) {
         if (!closed && model != null) preparation.prepareUpcoming(segments, settings, retainMatchingTail)
+    }
+
+    override fun prepareAfterTextChange(segments: List<ReaderTtsSegment>, completeThroughChapter: Int?) {
+        if (!closed && model != null) preparation.prepareUpcoming(segments, settings,
+            completeThroughChapter = completeThroughChapter, afterRuleEdit = true)
     }
 
     override fun speak(utteranceId: String, segment: ReaderTtsSegment): Boolean =
@@ -424,6 +431,8 @@ class OfflineReaderTtsEngine(
         }
         gate?.cancel()
     }
+
+    override fun interruptForTextChange() = stopCurrentPlayback()
 
     private fun stopCurrentPlayback() {
         epoch.incrementAndGet()

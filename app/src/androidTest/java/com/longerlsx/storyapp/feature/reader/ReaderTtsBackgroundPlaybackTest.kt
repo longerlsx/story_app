@@ -22,6 +22,8 @@ import com.longerlsx.storyapp.core.model.ImportSourceType
 import com.longerlsx.storyapp.core.model.ReaderSettings
 import com.longerlsx.storyapp.core.model.ReaderTtsSettings
 import com.longerlsx.storyapp.core.model.ReaderTtsTimerPreset
+import com.longerlsx.storyapp.data.reader.TextBlockRule
+import com.longerlsx.storyapp.data.reader.TextBlockRules
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsEngine
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsIntentFactory
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsSegment
@@ -49,6 +51,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class ReaderTtsBackgroundPlaybackTest {
@@ -68,6 +71,104 @@ class ReaderTtsBackgroundPlaybackTest {
     fun tearDown() {
         application.setReaderTtsEngineFactoryForTests(null)
         resetStoryAppState(context)
+    }
+
+    @Test
+    fun hidingThenRestoringANeighborChapterAdReplacesOnlyUpcomingSpeech() {
+        val ad = "本站首发，请勿转载。"
+        val book = seedBook("restore-ad", "撤销邻章屏蔽", listOf("第1章" to "甲句。" + ad + "同章正文。", "第2章" to ad + "乙句。"))
+        val rules = TextBlockRules.forContext(context)
+        ActivityScenario.launch<MainActivity>(mainIntent()).use {
+            startPlaybackFor(book.id, book.title, 0, 0, "第1章")
+            val engine = engineHarness.awaitSpokenSegment(0, 0)
+            val current = engine.activeUtteranceId
+            val local = listOf(0 to 3, 0 to 3 + ad.length)
+            val restored = local + listOf(1 to 0, 1 to ad.length)
+            engine.awaitPreparedWindow(1f, restored)
+            val undo = requireNotNull(rules.add(listOf(TextBlockRule(ad))))
+            val coldNeighbor = CountDownLatch(1)
+            try {
+                try {
+                    engine.awaitPreparedWindow(1f, listOf(local.last(), 1 to ad.length))
+                    engine.holdChapterSpeechCheck = 1 to coldNeighbor
+                } finally {
+                    rules.undo(undo)
+                }
+                engine.awaitPreparedWindow(1f, local)
+            } finally {
+                coldNeighbor.countDown()
+            }
+            engine.awaitPreparedWindow(1f, restored)
+            assertEquals(current, engine.activeUtteranceId)
+            assertEquals(1, engine.speakCount)
+            engine.complete()
+            engineHarness.awaitSpokenSegment(0, 3)
+            assertEquals(ad, engine.lastSpokenSegment?.spokenText)
+            engine.complete()
+            engineHarness.awaitSpokenSegment(0, 3 + ad.length)
+            engine.complete()
+            engineHarness.awaitSpokenSegment(1, 0)
+            assertEquals(ad, engine.lastSpokenSegment?.spokenText)
+            engine.complete()
+            engineHarness.awaitSpokenSegment(1, ad.length)
+            assertEquals("乙句。", engine.lastSpokenSegment?.spokenText)
+        }
+    }
+
+    @Test
+    fun editingThePlayingSentenceReplacesItsAudioAndUndoWhilePausedWaitsForResume() {
+        val ad = "www.bqg.com"
+        val raw = "墨迹干了" + ad + "落款只剩半行。"
+        val book = seedBook("current-ad", "句内网址", listOf("第1章" to raw))
+        val rules = TextBlockRules.forContext(context)
+        ActivityScenario.launch<MainActivity>(mainIntent()).use {
+            startPlaybackFor(book.id, book.title, 0, 0, "第1章")
+            val engine = engineHarness.awaitSpokenSegment(0, 0)
+            val old = engine.activeUtteranceId
+            val undo = requireNotNull(rules.add(listOf(TextBlockRule(ad))))
+            try {
+                engineHarness.awaitSpokenSegment(0, 0, spokenText = "墨迹干了落款只剩半行。")
+                assertTrue(engine.activeUtteranceId != old)
+                context.startService(ReaderTtsIntentFactory.pauseService(context))
+                waitForPlaybackState(ReaderTtsSessionState.PAUSED_BY_USER)
+            } finally {
+                rules.undo(undo)
+            }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            assertEquals(ReaderTtsSessionState.PAUSED_BY_USER, application.readerTtsController.playbackState)
+            context.startService(ReaderTtsIntentFactory.resumeService(context))
+            engineHarness.awaitSpokenSegment(0, 0, spokenText = raw)
+        }
+    }
+
+    @Test
+    fun aPausedBookFinishesSilentlyWhenItsLastVisibleChapterIsHidden() {
+        val book = seedBook("paused-hidden", "暂停屏蔽", listOf("第1章" to "清晨渡口。", "第2章" to "江面薄雾。"))
+        val rules = TextBlockRules.forContext(context)
+        ActivityScenario.launch<MainActivity>(mainIntent()).use {
+            startPlaybackFor(book.id, book.title, 0, 0, "第1章")
+            val engine = engineHarness.awaitSpokenSegment(0, 0)
+            context.startService(ReaderTtsIntentFactory.pauseService(context))
+            waitForPlaybackState(ReaderTtsSessionState.PAUSED_BY_USER)
+            val first = requireNotNull(rules.add(listOf(TextBlockRule("清晨渡口。"))))
+            try {
+                context.startService(ReaderTtsIntentFactory.resumeService(context))
+                engineHarness.awaitSpokenSegment(1, 0)
+                context.startService(ReaderTtsIntentFactory.pauseService(context))
+                waitForPlaybackState(ReaderTtsSessionState.PAUSED_BY_USER)
+                val second = requireNotNull(rules.add(listOf(TextBlockRule("江面薄雾。"))))
+                try {
+                    waitForPlaybackState(ReaderTtsSessionState.STOPPED_AT_BOOK_END)
+                    assertEquals(2, engine.speakCount)
+                    assertEquals(true, runBlocking { application.listeningProgressStore.load(book.id) }?.completed)
+                } finally {
+                    rules.undo(second)
+                }
+            } finally {
+                rules.undo(first)
+            }
+            assertEquals(ReaderTtsSessionState.STOPPED_AT_BOOK_END, application.readerTtsController.playbackState)
+        }
     }
 
     @Test
@@ -1008,6 +1109,7 @@ private class ControlledReaderTtsEngineHarness {
         chapterIndex: Int,
         startCharOffset: Int,
         differentFrom: ControlledReaderTtsEngine? = null,
+        spokenText: String? = null,
     ): ControlledReaderTtsEngine {
         val timeoutAt = System.currentTimeMillis() + 8_000
         while (System.currentTimeMillis() < timeoutAt) {
@@ -1017,7 +1119,8 @@ private class ControlledReaderTtsEngineHarness {
                 current != null &&
                 current !== differentFrom &&
                 segment?.chapterIndex == chapterIndex &&
-                segment.startCharOffset == startCharOffset
+                segment.startCharOffset == startCharOffset &&
+                (spokenText == null || segment.spokenText == spokenText)
             ) {
                 return current
             }
@@ -1096,8 +1199,14 @@ private class ControlledReaderTtsEngine(
         preparedWindow = settings to locations
     }
 
-    override fun hasSpeech(segment: ReaderTtsSegment): Boolean =
-        segment.spokenText.any { it != 'Ω' && it != '。' && !it.isWhitespace() }
+    @Volatile var holdChapterSpeechCheck: Pair<Int, CountDownLatch>? = null
+
+    override fun hasSpeech(segment: ReaderTtsSegment): Boolean {
+        holdChapterSpeechCheck?.takeIf { it.first == segment.chapterIndex }?.let {
+            check(it.second.await(8, TimeUnit.SECONDS)) { "邻章检查未释放" }
+        }
+        return segment.spokenText.any { it != 'Ω' && it != '。' && !it.isWhitespace() }
+    }
 
     fun awaitPreparedWindow(speechRate: Float, locations: List<Pair<Int, Int>>, voiceName: String? = null) {
         val deadline = System.currentTimeMillis() + 3_000

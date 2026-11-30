@@ -30,6 +30,10 @@ interface ReaderTtsEngine {
         segments.firstOrNull()?.let(::prepareNext)
     }
 
+    /** Rule edits can restore recently removed PCM. A chapter prefix awaits its neighbor. */
+    fun prepareAfterTextChange(segments: List<ReaderTtsSegment>, completeThroughChapter: Int? = null) =
+        prepareUpcoming(segments, retainMatchingTail = completeThroughChapter != null)
+
     /** Retain current audio and bounded preparation while temporary audio focus is absent. */
     fun pauseForAudioFocus(): Boolean = false
 
@@ -37,6 +41,9 @@ interface ReaderTtsEngine {
     fun resumeAfterAudioFocus(): Boolean = false
 
     fun stop()
+
+    /** Interrupt a now-hidden utterance; the replacement queue will reconcile future PCM. */
+    fun interruptForTextChange() = stop()
 
     fun shutdown()
 

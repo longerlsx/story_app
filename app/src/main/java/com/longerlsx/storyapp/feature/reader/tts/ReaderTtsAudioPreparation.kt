@@ -6,10 +6,13 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -29,42 +32,102 @@ internal class ReaderTtsAudioPreparation(
     private var pending = emptyList<PendingAudio>()
     private var generating: PendingAudio? = null
     private var playbackRate = 1f
+    private var undoAudio: PendingAudio? = null
+    private var undoExpiry: Job? = null
 
     fun prepareUpcoming(
         segments: List<ReaderTtsSegment>,
         settings: ReaderTtsSettings,
         retainMatchingTail: Boolean = false,
+        completeThroughChapter: Int? = null,
+        afterRuleEdit: Boolean = false,
     ) {
         val requested = segments.asSequence().filterNot(isSilent).take(MAX_FUTURE_SEGMENTS).toList()
         val keys = requested.map { synthesisKey(it, settings) }
         val replaced = synchronized(lock) {
             playbackRate = settings.speechRate.coerceIn(0.5f, 2f)
-            var retained = 0
-            while (retained < pending.size && retained < keys.size && pending[retained].key == keys[retained]) {
-                retained++
-            }
-            if (retainMatchingTail && retained == keys.size) {
+            if (undoAudio?.key?.voiceName != settings.voiceName) clearUndoLocked()
+            if (retainMatchingTail && keys.size <= pending.size &&
+                keys.indices.all { pending[it].key == keys[it] }) {
                 emptyList()
             } else {
-                val obsolete = pending.drop(retained)
-                pending = pending.take(retained) + (retained until requested.size).map { index ->
-                    PendingAudio(keys[index], requested[index], settings)
+                // Inserting or hiding a sentence can move useful PCM to another slot.
+                // Each prepared entry still has exactly one owner, even for repeated phrases.
+                val unused = pending.toMutableList()
+                val updated = keys.mapIndexedTo(mutableListOf()) { index, key ->
+                    val found = unused.indexOfFirst { it.key == key }
+                    val entry = if (found >= 0) unused.removeAt(found) else
+                        restoreUndoLocked(key) ?: PendingAudio(key, requested[index], settings)
+                    entry.queuedChapter = requested[index].chapterIndex
+                    entry
                 }
-                obsolete
+                if (completeThroughChapter != null) {
+                    // Keep existing audio from the not-yet-checked neighbor. Do not
+                    // schedule fresh work for it until its updated candidates arrive.
+                    val remaining = unused.iterator()
+                    while (remaining.hasNext() && updated.size < MAX_FUTURE_SEGMENTS) {
+                        val entry = remaining.next()
+                        if (entry.queuedChapter > completeThroughChapter && entry.audio != null &&
+                            !entry.failed && entry.key.voiceName == settings.voiceName) {
+                            updated += entry
+                            remaining.remove()
+                        }
+                    }
+                }
+                pending = updated
+                if (afterRuleEdit && undoAudio == null) {
+                    val removed = unused.firstOrNull { it.bytes > 0 && it.audio?.isCompleted == true &&
+                        !it.failed && it.key.voiceName == settings.voiceName }
+                    if (removed != null) {
+                        unused.remove(removed)
+                        undoAudio = removed
+                        undoExpiry = scope.launch {
+                            delay(5_000)
+                            synchronized(lock) { if (undoAudio === removed) clearUndoLocked() }
+                        }
+                    }
+                }
+                trimUndoLocked()
+                unused
             }
         }
         replaced.forEach { it.discard() }
         refill()
     }
 
+    // Only the service's current, authoritative candidates (or an explicitly
+    // requested playback head) may claim this PCM. It never contributes duration.
+    private fun restoreUndoLocked(key: SynthesisKey): PendingAudio? =
+        undoAudio?.takeIf { it.key == key }?.also { clearUndoLocked() }
+
+    private fun clearUndoLocked() {
+        undoAudio = null
+        undoExpiry?.cancel()
+        undoExpiry = null
+    }
+
+    private fun trimUndoLocked(admittingSegment: Boolean = false) {
+        val spare = undoAudio ?: return
+        val ready = pending.count { it.bytes > 0 } + (if (admittingSegment) 1 else 0)
+        if (ready >= MAX_FUTURE_SEGMENTS || pending.sumOf { it.bytes } + spare.bytes >= SOFT_READY_BYTES) {
+            clearUndoLocked()
+        }
+    }
+
+    fun clearUndo() = synchronized(lock) { clearUndoLocked() }
+
     private fun refill() {
         val (entry, work) = synchronized(lock) {
-            if (generating != null || !scope.isActive || pending.any { it.failed }) return
+            if (generating != null || !scope.isActive) return
             // The last completed segment may cross either threshold. Keep it intact and
             // admit no further work until consumption or a rate change creates a deficit.
-            if (pending.sumOf { it.naturalSeconds } >= TARGET_PLAYABLE_SECONDS * playbackRate ||
-                pending.sumOf { it.bytes } >= SOFT_READY_BYTES) return
-            val entry = pending.firstOrNull { it.audio == null } ?: return
+            val firstMissing = pending.indexOfFirst { it.audio == null }
+            if (firstMissing < 0 || pending.sumOf { it.bytes } >= SOFT_READY_BYTES) return
+            val readyPrefix = pending.subList(0, firstMissing)
+            if (readyPrefix.any { it.failed } ||
+                readyPrefix.sumOf { it.naturalSeconds } >= TARGET_PLAYABLE_SECONDS * playbackRate) return
+            trimUndoLocked(admittingSegment = true)
+            val entry = pending[firstMissing]
             val work = scope.async(start = CoroutineStart.LAZY) { prepare(entry) }
             entry.audio = work
             generating = entry
@@ -96,6 +159,7 @@ internal class ReaderTtsAudioPreparation(
                 if (entry !in pending) return Result.success(audio)
                 entry.naturalSeconds = audio.samples.size.toDouble() / audio.sampleRate
                 entry.bytes = audio.samples.size.toLong() * Float.SIZE_BYTES
+                trimUndoLocked()
                 pending.sumOf { it.bytes } to pending.maxOf { it.bytes }
             }
             onBufferChanged(snapshot.first, snapshot.second)
@@ -130,7 +194,11 @@ internal class ReaderTtsAudioPreparation(
                 if (matching() == null) prepareNext(next, settings)
                 // Joining does not consume the PCM or report a future synthesis failure early.
                 // stop() invalidates/cancels the consumer before clearing preparation.
-                matching()?.finished?.join()
+                // Restoring a missing head ahead of a full, still-valid suffix can
+                // leave its prefetch unstarted. Playback must release the current
+                // head before space can be freed; only wait for actual work.
+                val started = synchronized(lock) { pending.firstOrNull()?.takeIf { it.key == key && it.audio != null } }
+                started?.finished?.join()
                 currentCoroutineContext().ensureActive()
             }
         }
@@ -139,13 +207,22 @@ internal class ReaderTtsAudioPreparation(
 
     suspend fun take(segment: ReaderTtsSegment, settings: ReaderTtsSettings): ReaderPreparedAudio {
         // A source-only unit must not evict the audible successor prepared past it.
-        if (isSilent(segment)) return ReaderSkippedAudio
+        if (isSilent(segment)) {
+            clearUndo()
+            return ReaderSkippedAudio
+        }
         val key = synthesisKey(segment, settings)
         val (prepared, obsolete) = synchronized(lock) {
             val first = pending.firstOrNull()
+            val restored = restoreUndoLocked(key)
+            clearUndoLocked()
             if (first?.key == key) {
                 pending = pending.drop(1)
                 first to emptyList()
+            } else if (restored != null) {
+                // The rule refresh may reach this playback boundary before its
+                // asynchronous prefetch update. Keep already-ready successors.
+                restored to emptyList()
             } else {
                 val obsolete = pending
                 pending = emptyList()
@@ -167,7 +244,10 @@ internal class ReaderTtsAudioPreparation(
     }
 
     fun clear() {
-        val previous = synchronized(lock) { pending.also { pending = emptyList() } }
+        val previous = synchronized(lock) {
+            clearUndoLocked()
+            pending.also { pending = emptyList() }
+        }
         previous.forEach { it.discard() }
     }
 
@@ -195,6 +275,7 @@ internal class ReaderTtsAudioPreparation(
         val segment: ReaderTtsSegment,
         val settings: ReaderTtsSettings,
     ) {
+        var queuedChapter = segment.chapterIndex
         var audio: Deferred<Result<ReaderPreparedAudio>>? = null
         val finished = CompletableDeferred<Unit>()
         var bytes = 0L
