@@ -27,7 +27,9 @@
 | duration.mnn | `ffe26a04788c627f8b0d5ec883f9bf63520a4811dd39a560ade58bc80e7e0285` |
 | decode.mnn | `2711a8051d3a7ba93e4428ea09049525301193f3042f1d4bcfee44579f72e9e7` |
 
-Gradle只收 `.local-tts/ayato/assets`。模型流式复制到私有 `offline-voice/ayato-guetlzy-v1`，逐文件校验后启用；缓存清单签名和大小一致才复用，半截资源可重试。主机历史Piper/ZipVoice缓存不删除，但不进入APK；sherpa/ORT依赖已移除。全局锁继续串行初始化、生成、释放；取消后的旧PCM不送入播放。
+Gradle只收 `.local-tts/ayato/assets`。模型流式复制到私有 `offline-voice/ayato-guetlzy-v1`，逐文件校验后启用；缓存清单签名和大小一致才复用，半截资源可重试。历史Piper/ZipVoice资源不进入APK；sherpa/ORT依赖已移除。全局锁继续串行初始化、生成、释放；取消后的旧PCM不送入播放。
+
+**2026-11-16本机资源清理：** 上表四个当前MNN模型、Voine原APK、中文vocab、Python准备环境、固定源码压缩包、已发布assets和原生库/头文件保留；`prepare-offline-voice.sh --offline`与离线`assembleDebug`均已重新通过。解压源码目录和构建中间产物随后清理，准备脚本可从保留的压缩包恢复。旧完整BERT两种格式、原始`G_114000.pth`、未选用试听音色权重、旧Piper模型/转换环境/AAR已删除；源配置、许可、来源及摘要和试听结果仍保留，旧路线再次转换/复测需恢复权重及工具。ZipVoice完整参考资源备份及必要回退APK保留。具体删除范围由[清单](../../app/build/outputs/storage-cleanup-20261116/cleanup.json)维护，不应把本页历史节的“当时保留”理解为当前缓存仍全部存在。
 
 `prepare_mnn_chinese_frontend.py` 使用既有 pypinyin0.55.0、官方BV2映射生成68,031字/词条；支持码点与字表同源。英文逐字母读中文近似名称，未知字局部略过，不承诺自然英文或所有人名正确。cppjieba与桌面Python jieba对未登录词的分词可能不同，不宣称任意文本逐项完全相同。
 

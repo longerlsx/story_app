@@ -169,7 +169,7 @@
 最终产物：
 
 - 历史debug APK路径：`/Users/longshengxi/proj/story_app/app/build/outputs/apk/debug/app-debug.apk`，SHA-256 `a6fdf9b2887ca4d005d9b4a6859dc3d9b7d145d8b2a0d803fc2f75ba57431212`。该输出路径后续已被新构建复用，2026-09-23清理本地产物；此处仅保留历史身份。
-- [本地签名 release APK](/Users/longshengxi/proj/story_app/app/build/outputs/apk/release/app-release.apk)，SHA-256 `1e26f66378cae8776184bbde09e4dcf23957ba875869f07c62b280e06b142928`，签名验证通过。
+- 本地签名 release APK（安装包已于2026-11-16清理），SHA-256 `1e26f66378cae8776184bbde09e4dcf23957ba875869f07c62b280e06b142928`，签名验证通过。
 - 2026-09-11 交付时未提交或推送；2026-09-14 用户授权 Git 交付，代码和长期回归分为 `c639941`（存储与导入）及 `e9b9498`（阅读定位与交互），本计划与治理文档随同交付。未进行合并；此前已有的两份无关历史计划继续保留为未跟踪文件，不混入本次提交。
 
 一次性验收代码累计 **44行**：1行样本生成、7行基线测试副本处理、19行滚动诊断、13行轨迹读取、4行滑动诊断。19+4行生产源码探针均已移除；任务专用StoryPhaseOne模拟器已关闭，AVD、baseline、evidence等四个临时目录及其中小说副本/日志/录屏已删除。原Pixel_8和用户原始小说保留。未创建独立验收框架，800行上限未触及。

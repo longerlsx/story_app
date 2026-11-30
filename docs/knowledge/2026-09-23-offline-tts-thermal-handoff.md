@@ -70,7 +70,7 @@
 | 原问题APK | 本机 `app/build/outputs/zipvoice-upgrade/daliamao-reader-debug-20260922.apk`，SHA256 `f65e016f24fb8f0b7c82a9d8c65a1594e3228f23ea0597dc19e995f3bbcaba78`，原件仍保留 |
 | 独立缩进提交 | `65aa9d9`：显示及测量使用两字宽首行缩进，续行／跨页续段顶格，标题不缩进，源文本及持久偏移不变 |
 | 最终生产代码提交 | `0c009cb`：四线程、三步、原参考前1.930秒及匹配首句文字；初始化只裁一次输入，完整WAV仍在APK，未改变分段、预备数、生命周期或播放倍率 |
-| 试用APK | [daliamao-reader-3steps-shortref-indent-20260923.apk](/Users/longshengxi/proj/story_app/app/build/outputs/thermal-investigation/daliamao-reader-3steps-shortref-indent-20260923.apk)，226,171,975字节（约215.7MiB），ARM64，debug；`com.longerlsx.storyapp`，versionCode 1／versionName 0.1.0 |
+| 试用APK | daliamao-reader-3steps-shortref-indent-20260923.apk（安装包已于2026-11-16清理），226,171,975字节（约215.7MiB），ARM64，debug；`com.longerlsx.storyapp`，versionCode 1／versionName 0.1.0 |
 | 试用APK SHA256 | `1d3b0a91f05bd03ac129dabda3e58d0e83c9128d05a79eb639c99ad4934a788a` |
 | 签名证书SHA256 | `cba64d3b44548055d79ff4e677e64d7f464cdf59fbaf538cf41a377dfc1912eb`，与旧版一致，可覆盖安装，**不要卸载或清数据** |
 

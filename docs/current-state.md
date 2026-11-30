@@ -1,5 +1,7 @@
 # 大脸猫阅读（Story App）项目背景、功能与实现概览
 
+**11月16日安全清理完成：** 按用户要求移除12个重复/过渡APK、旧版大BERT与原始PTH、未选用音色权重、旧Piper开发缓存和可重建中间产物；模型配置、来源/摘要、全部试听与故障录音/日志保留。保留7个原始产品APK：两版神里绫人、SSB1448、Piper56a17a6、10月16日体验包及温耗调查A/D。项目占用12.77→约5.69GiB；另清共享旧Gradle缓存/日志及两台模拟器默认启动快照约5.47GiB，持久数据盘与配置未改，SDK未删。当前语音资源离线准备、完整离线打包通过，随后清理验证生成的缓存；281个产品/脚本文件及7包摘要核对不变，无新产品APK。历史交付身份仍成立，但已删除的安装包链接已标清，旧模型复测需恢复对应权重。[删除清单与验证记录](../app/build/outputs/storage-cleanup-20261116/cleanup.json)保存具体路径和摘要；不改变下列手机停顿仍待现场定位的状态。
+
 **11月14日手机换句停顿仍在调查：** 用户确认小米15 Ultra、1.45×，使用上轮试用包仍在换句时停约1–2秒，并显示准备离线音频。该反馈说明手机连续性目标尚未达到；此前模拟器提速结果继续成立，但不能据此结项。代码确认自然换段仍无条件进入STARTING，且复用的AudioTrack仍需完全排空后经主线程派发下一段；这分别是状态表达缺陷和待测交接路径，尚不能认定为本次手机停顿原因。现有测试只断言合成晚到，已就绪PCM的交接耗时原来仅打印，本轮补充独立断言。原APK在API34模拟器1.45×两轮均19次提前备好，最大回调交接分别111/108ms；首轮实际录音没有≥0.8秒内部低电平间隔，未复现手机症状。当前未连接手机，现场仍需取证；本轮未改生产逻辑或交付新APK。[调查与证据](superpowers/plans/2026-11-13-ayato-continuous-playback.md)保留限制和后续入口。
 
 **11月13日晚间连续供音优化已交付：** 用户反馈首个神里绫人包段间等待。补正式Service持续2×、700字20段跨两章验收，旧版两次晚生成532/682ms；新配置19次衔接全部提前生成，最大回调观察交接89ms。保留BERT/enc/duration High，仅decode使用独立持久Low运行时，每阶段仍两线程；同场景App合计生成46.279→25.416秒（约降低45%）、CPU90.354→49.358秒，PCM总时长几乎相同。全链Low出现非有限输出已弃用。构建/lint及4项模拟器真实引擎回归通过；[新APK与对照证据](../app/build/outputs/ayato-continuous-20261113/README.md)。[BUG-072](knowledge/bugs/BUG-2026-072-mnn-decode-misses-supply-deadline.json)记录已复现的供给缺口，不能等同于手机现场或历史已缓存PCM交接异常全部解决。手机后续反馈见页首，长听、温耗和听感仍待复测。
@@ -34,7 +36,7 @@
 
 **11月9日后台崩溃排查：** 用户报告17 Pro后台朗读时弹出App内部错误/崩溃，手机及故障位置、音色、语速暂不可得，提供《日化人生[科研]》。全文文本预检通过，另确认并修复预取任务串联引用导致已播PCM持续保留的缺陷：新回归先复现32段全部无法回收，修复后回收正常且尾部缓存仍可用。438项JVM、构建、3项受影响设备回归及2条代表原文实播已通过。同书总播放15分钟，其中后台熄屏约12分52秒，修复版Java堆已分配量维持约12–13MiB，原版约5分钟增至43MiB；[BUG-071](knowledge/bugs/BUG-2026-071-tts-prefetch-retains-consumed-pcm.json)记录原因与证据。该缺陷早于10月24日，尚不能认定它就是手机这次系统提示的原因。
 
-**11月9日内存修复APK：** [ARM64 debug修复包](../app/build/outputs/listening-crash-20261109/daliamao-listening-memory-fix-20261109-arm64.apk)，136,765,701字节；SHA256 `2e9fe046559d5625ed317a39fbb6913d6daa3abc4227284a5e882beb6a28d392`。同包名同签名，正常覆盖安装保留小说与设置；[交付与对照记录](../app/build/outputs/listening-crash-20261109/README.md)包含完整身份、采样和限制。尚未取得手机现场堆栈，也未加入持久化崩溃报告，不将BUG-071修复等同于本次17 Pro崩溃已经确认解决。
+**11月9日内存修复APK：** ARM64 debug修复包（安装包已于2026-11-16清理），136,765,701字节；SHA256 `2e9fe046559d5625ed317a39fbb6913d6daa3abc4227284a5e882beb6a28d392`。同包名同签名，正常覆盖安装保留小说与设置；[交付与对照记录](../app/build/outputs/listening-crash-20261109/README.md)包含完整身份、采样和限制。尚未取得手机现场堆栈，也未加入持久化崩溃报告，不将BUG-071修复等同于本次17 Pro崩溃已经确认解决。
 
 **10月24日符号与停顿优化：** 已按用户批准计划实现并打包，完成本轮客观验收。陌生符号或字母局部降级，继续其余正文；纯不可读内容消费后继续下一段，全空书正常完成。正式分段使用中文词与字符组合边界，保留标点等级；取消全局静音压缩，按明确语义小句调整首尾停顿；连续音轨复用，进度串行异步写入。437项JVM、受影响设备回归、实际音轨及最终F／1.3×十五分钟熄屏跨章定时均通过；覆盖升级保留数据，断网冷启动合成和进程恢复已验证。完整证据及边界由[正式计划与执行记录](superpowers/plans/2026-10-24-listening-symbols-and-pauses.md)维护。
 
@@ -44,7 +46,7 @@
 
 更新时间：2026-11-13。**Piper替换及模拟器客观候选已交付；手机温耗尚未验证，不能宣称发热问题已解决。** 15 Ultra和17 Pro均有1.45×下发热及随发热出现失真的反馈；小米浏览器、番茄和网盘App断网朗读本地小说是用户的体验对照。免费、离线、男声及尽量一体打包偏好继续成立，目标仍是朗读通顺、低运算、长听舒适。广泛路线调查见[可行性报告](superpowers/specs/2026-10-21-offline-tts-landscape.md)，MNN已进入独立试听阶段、尚未集成；新克隆模型、高通NPU及雷军声轻量训练仍为后备方向，不混入当前替换范围。用户反馈时的手机安装包身份与“热后失真”机制未完成新取证，不能从相关性推定根因；[BUG-062](knowledge/bugs/BUG-2026-062-zipvoice-long-listening-thermal.json)继续调查。
 
-**10月24日优化APK：** [ARM64 debug优化包](../app/build/outputs/listening-symbols-20261024/daliamao-listening-symbols-20261024-arm64.apk)，136,764,281字节；SHA256 `995842e21bfd5a23e4fee6f64559fb99dbb9f4699240f0c52294bf941ce84fd4`。同包名同签名，覆盖旧Piper数据保留已验证。源码为HEAD `a5e8047`加本轮未提交改动；[交付说明](../app/build/outputs/listening-symbols-20261024/README.md)包含源码清单与验证身份。
+**10月24日优化APK：** ARM64 debug优化包（安装包已于2026-11-16清理），136,764,281字节；SHA256 `995842e21bfd5a23e4fee6f64559fb99dbb9f4699240f0c52294bf941ce84fd4`。同包名同签名，覆盖旧Piper数据保留已验证。源码为HEAD `a5e8047`加本轮未提交改动；[交付说明](../app/build/outputs/listening-symbols-20261024/README.md)包含源码清单与验证身份。
 
 **10月22日旧Piper回退APK：** [ARM64 debug候选包](/Users/longshengxi/proj/story_app/app/build/outputs/piper-20261022/daliamao-piper-56a17a6-arm64.apk)，136,705,189字节，代码`56a17a6`已推送；SHA256 `76f182097c944533173d5b19abca275ca7579ab835c9ba7f95721d016a8f901b`，签名与旧版一致。ZipVoice回退基线仍保留在下方原位置；此候选身份不表示主观音质或手机发热已验收。
 
@@ -58,7 +60,7 @@
 
 **前序完整参考打包阶段已完成：** 用户实际试用反馈1.930秒短参考经常失真，已撤回该试用选择；该阶段按要求恢复“四线程／三步／完整6.057秒参考”并打包，保留单一雷军合成音色、段首两字缩进和既有阅读／播放交互。失真机制尚未定位，恢复完整参考不等于已经证明所有正文失真消失；完整真机温耗目标仍未验收。该打包阶段仅恢复参考配置并交付APK，未重新启动发热调查或全量界面验收，不限制随后获批的当前轮计划。历史路线、条件及未决项见[9月23日阶段交接](knowledge/2026-09-23-offline-tts-thermal-handoff.md)。两步E和三线程C此前均已撤回，不是当前备用配置。
 
-**10月16日前序完整参考APK：** [三步完整参考APK](/Users/longshengxi/proj/story_app/app/build/outputs/zipvoice-full-reference/daliamao-reader-3steps-fullref-20261016.apk)，226,171,975字节（215.7MiB），SHA256 `bb85a1a68ffd110db2abc1315b133542c2e373a7b6d354e6e25ad136eee525fa`。ARM64 debug，包名 `com.longerlsx.storyapp`，versionCode `1`／versionName `0.1.0`；签名校验成功，证书SHA256 `cba64d3b44548055d79ff4e677e64d7f464cdf59fbaf538cf41a377dfc1912eb` 与旧版一致。
+**10月16日前序完整参考APK：** 三步完整参考APK（安装包已于2026-11-16清理），226,171,975字节（215.7MiB），SHA256 `bb85a1a68ffd110db2abc1315b133542c2e373a7b6d354e6e25ad136eee525fa`。ARM64 debug，包名 `com.longerlsx.storyapp`，versionCode `1`／versionName `0.1.0`；签名校验成功，证书SHA256 `cba64d3b44548055d79ff4e677e64d7f464cdf59fbaf538cf41a377dfc1912eb` 与旧版一致。
 
 前序打包阶段的资源准备脚本离线SHA校验、离线 `:app:assembleDebug :app:assembleDebugAndroidTest` 构建及 `StoryReader_API34`（Android14／API34 ARM64）覆盖安装成功。已有 `ReaderOfflineVoiceTest#bundledVoiceGeneratesAndPlaysNewChineseText` 在1.45×下1项通过，最终APK日志确认 `threads=4 steps=3 referenceMs=6056`；参考录音实长6.056708秒，文中按6.057秒表述。同步内部播放录音有声约4.47秒，证明该单句已产生实际输出，不证明主观音质、任意正文均无失真或新真机温耗结果。最小证据保存在同一交付目录的 `verification-test.txt`、`verification-engine.txt`、`verification-audio.mka`。该阶段无真机操作，未新增温耗或全量UI验收，一次性验收代码预算预计0行、硬上限800行；这些结果不计作当前轮新验证。
 
@@ -68,7 +70,7 @@
 
 9月23日用户曾允许轻微听感损失换取较低生成成本，并选择三步短参考试用；10月16日因实际使用中频繁失真撤回。此前[三步完整／短参考同文试听](../app/build/outputs/thermal-investigation/listening-three-steps-20260923/README.txt)在1.45×下分别约36.7／35.9秒，只是当时的小样本，不能覆盖后来的用户反馈。短参考在四步、两步小样本均减少生成CPU，但三步短参考未测新的CPU降幅或真机能耗，不能套用百分比。原冻结门槛及逐轮过程保存在[发热改善计划](superpowers/plans/2026-09-23-offline-listening-thermal.md)，阶段结项和10月16日前序恢复完整参考都没有改判热问题解决。
 
-**9月23日历史试用交付（短参考已撤回）：** [三步短参考＋段首缩进APK](/Users/longshengxi/proj/story_app/app/build/outputs/thermal-investigation/daliamao-reader-3steps-shortref-indent-20260923.apk)约215.7MiB，仅保留历史身份。缩进14项JVM、9项Android验证通过；当时1.45×实际声音、相关播放控制及模拟器覆盖安装数据保留已检查。一次“继续”控件查找失败在录屏复验未重现，根因未确定，详细证据和限制见[历史交付身份](knowledge/2026-09-23-offline-tts-thermal-handoff.md#本轮交付身份)。这些检查不证明长篇任意正文的音质合格。优化前四步完整参考由tag `tts-thermal-baseline-20260922-4steps-full-reference`固定，不与后续三步完整参考基线混称。
+**9月23日历史试用交付（短参考已撤回）：** 三步短参考＋段首缩进APK（安装包已于2026-11-16清理）约215.7MiB，仅保留历史身份。缩进14项JVM、9项Android验证通过；当时1.45×实际声音、相关播放控制及模拟器覆盖安装数据保留已检查。一次“继续”控件查找失败在录屏复验未重现，根因未确定，详细证据和限制见[历史交付身份](knowledge/2026-09-23-offline-tts-thermal-handoff.md#本轮交付身份)。这些检查不证明长篇任意正文的音质合格。优化前四步完整参考由tag `tts-thermal-baseline-20260922-4steps-full-reference`固定，不与后续三步完整参考基线混称。
 
 **9月22日ZipVoice与听书交互已完成当轮模拟器验收：** 只保留雷军合成音色，实现页顶直接起读、独立听书面板、图标暂停／停止与紧凑播放条。[问题版本debug APK](/Users/longshengxi/proj/story_app/app/build/outputs/zipvoice-upgrade/daliamao-reader-debug-20260922.apk)约215MiB、仅ARM64，完全离线，不打包旧音色。真实小说1×／2×连续播放、后台与焦点恢复、数字读法、旧版覆盖升级及进程终止恢复均有直接证据。APK完整身份、实现关系和验证范围由[9月22日实施计划](superpowers/plans/2026-09-22-zipvoice-listening-upgrade.md)维护；当轮只验收模拟器，不声称新音源的小米性能通过。以下9月22日“不安排真机”的表述均为历史范围，不覆盖9月23日另行进行的长听调查。
 

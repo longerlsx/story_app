@@ -23,6 +23,15 @@ Current project baseline:
 - JDK: Android Studio embedded JBR
 - Emulator baseline: `Pixel 8 / Android 14 / API 34`
 
+2026-11-16 storage cleanup retained both `Pixel_8` and the currently used
+`StoryReader_API34` AVDs, including their persistent data images and configurations.
+Only their `snapshots/default_boot` caches were removed; the next launch cold-boots
+and may later regenerate a snapshot. SDK packages, wrapper distributions,
+shared dependency artifacts and Gradle9.3.1 caches remain available. Old7.5/8.13
+derived caches, transforms-3 and old daemon logs were removed. The current reader
+successfully assembled offline after cleanup; generated project build caches were
+removed again afterward. This does not constitute a fresh emulator boot test.
+
 Relevant files:
 
 - [gradle/wrapper/gradle-wrapper.properties](/Users/longshengxi/proj/story_app/gradle/wrapper/gradle-wrapper.properties)
