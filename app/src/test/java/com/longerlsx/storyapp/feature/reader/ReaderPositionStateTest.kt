@@ -44,14 +44,30 @@ class ReaderPositionStateTest {
     }
 
     @Test
-    fun reversingReleaseCancelsThisDragAndQuickShortForwardSwipeStillCounts() {
-        assertEquals(0, readerPageTurnForRelease(0.7f, -500f))
-        assertEquals(0, readerPageTurnForRelease(-0.7f, 500f))
-        assertEquals(1, readerPageTurnForRelease(0.1f, 500f))
-        assertEquals(-1, readerPageTurnForRelease(-0.1f, -500f))
-        assertEquals(0, readerPageTurnForRelease(0.5f, 0f))
-        assertEquals(1, readerPageTurnForRelease(0.51f, 0f))
-        assertEquals(-1, readerPageTurnForRelease(-0.51f, 0f))
+    fun slowDragTurnsAtTwentyTwoPercentAndShortFlickNeedsMatchingReleaseVelocity() {
+        assertEquals(0, readerPageTurnForRelease(0.219f, 0f))
+        assertEquals(1, readerPageTurnForRelease(0.22f, 0f))
+        assertEquals(-1, readerPageTurnForRelease(-0.25f, 0f))
+        assertEquals(0, readerPageTurnForRelease(0.15f, 239f))
+        assertEquals(1, readerPageTurnForRelease(0.15f, 240f))
+        assertEquals(-1, readerPageTurnForRelease(-0.15f, -300f))
+        assertEquals(0, readerPageTurnForRelease(0f, 500f))
+    }
+
+    @Test
+    fun reversingReleaseCanCancelButNeverTurnsInTheOppositeDirection() {
+        assertEquals(0, readerPageTurnForRelease(0.05f, -300f))
+        assertEquals(1, readerPageTurnForRelease(0.65f, -300f))
+        assertEquals(-1, readerPageTurnForRelease(-0.65f, 399f))
+        assertEquals(0, readerPageTurnForRelease(0.65f, -400f))
+        assertEquals(0, readerPageTurnForRelease(-0.65f, 500f))
+    }
+
+    @Test
+    fun nativeDragDistanceMustAgreeWithThePrimaryFinger() {
+        assertEquals(1, readerPageTurnForRelease(0.21f, 0f, nativeDragDistanceInPages = 0.22f))
+        assertEquals(0, readerPageTurnForRelease(0.21f, 0f, nativeDragDistanceInPages = -0.22f))
+        assertEquals(0, readerPageTurnForRelease(0.05f, -300f, nativeDragDistanceInPages = 0.22f))
     }
 
     @Test

@@ -28,12 +28,19 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.ScrollAxisRange
+import androidx.compose.ui.semantics.horizontalScrollAxisRange
+import androidx.compose.ui.semantics.scrollBy
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -81,6 +88,7 @@ internal fun StablePageReaderContent(
     onToggleChrome: () -> Unit,
     pageState: ReaderPageState = rememberReaderPageState(bookId, repository),
     executeRequests: Boolean = true,
+    pageTurnAnimationEnabled: Boolean = true,
     onAnchorResolved: ((Long, ReadingAnchor) -> Unit)? = null,
 ) {
     val calculations = pageState.calculations
@@ -236,7 +244,7 @@ internal fun StablePageReaderContent(
             }
         }
 
-        LaunchedEffect(request?.id, layout, chapterIndices, calculations, executeRequests, onAnchorResolved != null) {
+        LaunchedEffect(request?.id, layout, chapterIndices, calculations, executeRequests, onAnchorResolved != null, pageTurnAnimationEnabled) {
             if (!executing) return@LaunchedEffect
             val intent = request ?: return@LaunchedEffect
             if (layout.widthPx <= 0 || layout.heightPx <= 0) return@LaunchedEffect
@@ -257,7 +265,10 @@ internal fun StablePageReaderContent(
                         val existingIndex = oldWindow?.takeIf { it.appearance.layout == layout }
                             ?.pages?.indexOfFirst { it.id == target.id } ?: -1
                         if (existingIndex >= 0) {
-                            if (pager.settledPage != existingIndex) pager.animateScrollToPage(existingIndex)
+                            if (pager.settledPage != existingIndex || pager.currentPageOffsetFraction != 0f) {
+                                if (pageTurnAnimationEnabled) pager.animateScrollToPage(existingIndex)
+                                else pager.scrollToPage(existingIndex)
+                            }
                         } else {
                             installWindow(centeredWindow(target.chapter, appearance), target)
                         }
@@ -371,27 +382,63 @@ internal fun StablePageReaderContent(
             if (display.gesture?.id == finished.id) display.gesture = null
         }
 
+        val interactive = executeRequests && onAnchorResolved == null
+        var trailingTouchDown by remember(pager) { mutableStateOf(false) }
+        val forwardSign = if (layoutDirection == LayoutDirection.Ltr) -1f else 1f
+        val userDragObserver = remember(display) {
+            object : NestedScrollConnection {
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    // Only physical movement in this gesture counts; settling an earlier fling is not input.
+                    if (source == NestedScrollSource.UserInput && display.gesture?.released == false) {
+                        display.userDragPixels += consumed.x
+                    }
+                    return Offset.Zero
+                }
+            }
+        }
+        val visible = display.window?.pages?.getOrNull(pager.currentPage)
+        val pageInput = when {
+            !interactive -> Modifier
+            pageTurnAnimationEnabled -> Modifier.nestedScroll(userDragObserver)
+            visible != null -> Modifier.instantPageAccessibility(visible, chapterIndices) { direction ->
+                interruptCallback()
+                acceptTurn(direction, visible.chapter.layout)
+            }
+            else -> Modifier
+        }
         HorizontalPager(
             state = pager,
             flingBehavior = flingBehavior,
-            userScrollEnabled = executeRequests && onAnchorResolved == null,
+            userScrollEnabled = interactive && pageTurnAnimationEnabled && !trailingTouchDown,
             key = { index -> checkNotNull(display.window).pages[index].id },
-            modifier = Modifier.fillMaxSize().readerPageGestureInput(
-                enabled = executeRequests && onAnchorResolved == null,
-                longPressEnabled = enableLongPress && !dismissChrome,
-                forwardSign = if (layoutDirection == LayoutDirection.Ltr) -1f else 1f,
+            modifier = Modifier.fillMaxSize().then(pageInput).readerPageGestureInput(
+                enabled = interactive,
+                forwardSign = forwardSign,
+                consumeHorizontalDrag = !pageTurnAnimationEnabled,
+                nativeDragDistanceInPages = { owner ->
+                    if (pageTurnAnimationEnabled && display.gesture?.id == owner) {
+                        forwardSign * display.userDragPixels / pager.layoutInfo.pageSize.coerceAtLeast(1)
+                    } else 0f
+                },
                 density = density.density,
                 onStart = {
                     val window = display.window
                     if (window == null) null else {
                         val id = display.nextGestureId++
+                        display.userDragPixels = 0f
                         display.gesture = PageGesture(id, window.appearance.layout,
                             window.pages.getOrNull(pager.settledPage)?.id, position.navigationEpoch)
                         id
                     }
                 },
                 onDrag = { owner ->
-                    if (display.gesture?.id == owner) interruptCallback()
+                    val input = display.gesture
+                    val accepted = input?.id == owner && input.claim != PageGestureClaim.TEXT_LONG_PRESS
+                    if (accepted) {
+                        display.gesture = input.copy(claim = PageGestureClaim.HORIZONTAL_DRAG)
+                        interruptCallback()
+                    }
+                    accepted
                 },
                 onRelease = { owner, direction ->
                     display.gesture?.takeIf { it.id == owner }?.let { input ->
@@ -400,6 +447,7 @@ internal fun StablePageReaderContent(
                     }
                 },
                 onCancel = { owner -> if (display.gesture?.id == owner) display.gesture = null },
+                onTrailingTouchChange = { trailingTouchDown = it },
             ).readerBodyTapInput { offset, size ->
                 val zone = ReaderTapZone.resolve(offset.x, size.width.toFloat())
                 if (dismissChrome || zone == ReaderTapZone.TOGGLE_CHROME) {
@@ -437,7 +485,13 @@ internal fun StablePageReaderContent(
                 },
                 onTapText = null,
                 onLongPressCharOffset = if (executeRequests && onAnchorResolved == null && enableLongPress && index == pager.currentPage && !dismissChrome) {
-                    { offset -> restartCallback(page.chapter.chapterIndex, offset) }
+                    { offset ->
+                        val input = display.gesture
+                        if (input?.claim != PageGestureClaim.HORIZONTAL_DRAG) {
+                            if (input != null) display.gesture = input.copy(claim = PageGestureClaim.TEXT_LONG_PRESS)
+                            restartCallback(page.chapter.chapterIndex, offset)
+                        }
+                    }
                 } else null,
                 modifier = Modifier.fillMaxSize().onPlaced {
                     if (display.window == window && page.id !in display.placedPages) {
@@ -445,6 +499,29 @@ internal fun StablePageReaderContent(
                     }
                 },
             )
+        }
+    }
+}
+
+/** Disabling native touch scrolling also removes Pager's Android accessibility scroll actions. */
+private fun Modifier.instantPageAccessibility(
+    page: WindowPage,
+    chapters: List<Int>,
+    onTurn: (Int) -> Unit,
+): Modifier {
+    // Include both logical neighbors, even while their previews are loading.
+    val leading = if (page.chapter.chapterIndex == chapters.firstOrNull()) 0 else 1
+    val trailing = if (page.chapter.chapterIndex == chapters.lastOrNull()) 0 else 1
+    val index = leading + page.pageIndex
+    val last = leading + page.chapter.pages.lastIndex + trailing
+    return semantics {
+        horizontalScrollAxisRange = ScrollAxisRange(value = { index.toFloat() }, maxValue = { last.toFloat() })
+        // Android converts both directional and logical system actions to this axis, including RTL.
+        scrollBy { x, _ ->
+            val direction = x.compareTo(0f)
+            if (direction == 0 || index + direction !in 0..last) return@scrollBy false
+            onTurn(direction)
+            true
         }
     }
 }
@@ -510,11 +587,14 @@ internal data class ChapterPageWindow(
     }
 }
 
+internal enum class PageGestureClaim { HORIZONTAL_DRAG, TEXT_LONG_PRESS }
+
 internal data class PageGesture(
     val id: Long,
     val layout: ReaderPageLayoutKey,
     val sourcePageId: String?,
     val navigationEpoch: Long,
+    val claim: PageGestureClaim? = null,
     val nativeDrag: DragInteraction.Start? = null,
     val released: Boolean = false,
     val flingFinished: Boolean = false,
@@ -524,6 +604,7 @@ internal class PageWindowDisplay {
     var window by mutableStateOf<ChapterPageWindow?>(null)
     var placedPages by mutableStateOf<Set<String>>(emptySet())
     var gesture by mutableStateOf<PageGesture?>(null)
+    var userDragPixels = 0f
     var nextGestureId = 0L
     val userGesture get() = gesture != null
     var confirmedWindow: ChapterPageWindow? = null

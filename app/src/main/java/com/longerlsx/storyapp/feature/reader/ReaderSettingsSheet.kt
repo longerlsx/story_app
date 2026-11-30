@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -117,12 +118,22 @@ private fun ReaderReadingSettingsBody(
     )
 
     HorizontalDivider(color = themePalette.outline)
-    ReaderModeRow(
-        readingMode = settings.readingMode,
-        settings = settings,
+    ReaderSettingChoices(
+        title = "阅读模式",
+        options = listOf(ReadingMode.SCROLL to "滚动", ReadingMode.PAGE to "翻页"),
+        selectedValue = settings.readingMode,
         themePalette = themePalette,
-        onUpdateSettings = onUpdateSettings,
+        onSelect = { onUpdateSettings(settings.copy(readingMode = it)) },
     )
+    if (settings.readingMode == ReadingMode.PAGE) {
+        ReaderSettingChoices(
+            title = "翻页动画",
+            options = listOf(true to "开启", false to "关闭"),
+            selectedValue = settings.pageTurnAnimationEnabled,
+            themePalette = themePalette,
+            onSelect = { onUpdateSettings(settings.copy(pageTurnAnimationEnabled = it)) },
+        )
+    }
 
     HorizontalDivider(color = themePalette.outline)
     ReaderThemeRow(
@@ -261,46 +272,37 @@ private fun ReaderStepperButton(
 }
 
 @Composable
-private fun ReaderModeRow(
-    readingMode: ReadingMode,
-    settings: ReaderSettings,
+private fun <T> ReaderSettingChoices(
+    title: String,
+    options: List<Pair<T, String>>,
+    selectedValue: T,
     themePalette: ReaderThemePalette,
-    onUpdateSettings: (ReaderSettings) -> Unit,
+    onSelect: (T) -> Unit,
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = "阅读模式",
+            text = title,
             style = MaterialTheme.typography.bodyMedium,
             color = themePalette.content,
         )
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ReaderInlinePill(
-                label = "滚动",
-                themePalette = themePalette,
-                modifier = Modifier.weight(1f),
-                selected = readingMode == ReadingMode.SCROLL,
-                showSelectionIndicator = true,
-                contentDescription = "阅读模式：滚动，${if (readingMode == ReadingMode.SCROLL) "已选中" else "未选中"}",
-                onClick = {
-                    onUpdateSettings(settings.copy(readingMode = ReadingMode.SCROLL))
-                },
-            )
-            ReaderInlinePill(
-                label = "翻页",
-                themePalette = themePalette,
-                modifier = Modifier.weight(1f),
-                selected = readingMode == ReadingMode.PAGE,
-                showSelectionIndicator = true,
-                contentDescription = "阅读模式：翻页，${if (readingMode == ReadingMode.PAGE) "已选中" else "未选中"}",
-                onClick = {
-                    onUpdateSettings(settings.copy(readingMode = ReadingMode.PAGE))
-                },
-            )
+            options.forEach { (value, label) ->
+                val selected = value == selectedValue
+                ReaderInlinePill(
+                    label = label,
+                    themePalette = themePalette,
+                    modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
+                    selected = selected,
+                    showSelectionIndicator = true,
+                    contentDescription = "$title：$label，${if (selected) "已选中" else "未选中"}",
+                    onClick = { onSelect(value) },
+                )
+            }
         }
     }
 }

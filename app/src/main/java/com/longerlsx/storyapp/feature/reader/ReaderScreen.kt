@@ -1067,6 +1067,7 @@ private fun ReaderReadyContent(
                 repository = repository,
                 position = position,
                 pageState = pageState,
+                pageTurnAnimationEnabled = requestedSettings.pageTurnAnimationEnabled,
                 executeRequests = readerSettings.readingMode == ReadingMode.PAGE && position.error == null,
                 onAnchorResolved = if (selectedSettings.readingMode != ReadingMode.PAGE && position.error == null) {
                     { id, anchor ->

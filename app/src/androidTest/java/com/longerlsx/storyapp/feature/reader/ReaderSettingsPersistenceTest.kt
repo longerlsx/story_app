@@ -52,13 +52,19 @@ class ReaderSettingsPersistenceTest {
 
             assertTrue(device.openReaderSettings())
 
-            val pageMode = device.wait(Until.findObject(By.text("翻页")), 3_000)
-            assertNotNull(pageMode)
-            assertTrue(device.clickObjectCenter(pageMode!!))
-
             val fontUp = device.wait(Until.findObject(By.text("A+")), 3_000)
             assertNotNull(fontUp)
             assertTrue(device.clickObjectCenter(fontUp!!))
+
+            assertTrue(device.scrollUntilTextVisible("关闭"))
+            assertTrue(device.hasObject(By.desc("翻页动画：开启，已选中")))
+            device.chooseSetting("翻页动画：关闭，未选中")
+            assertTrue(device.wait(Until.hasObject(By.desc("翻页动画：关闭，已选中")), 3_000))
+            device.chooseSetting("阅读模式：滚动，未选中")
+            assertTrue(device.wait(Until.hasObject(By.desc("阅读模式：滚动，已选中")), 3_000))
+            assertTrue(device.wait(Until.gone(By.text("翻页动画")), 3_000))
+            device.chooseSetting("阅读模式：翻页，未选中")
+            assertTrue(device.wait(Until.hasObject(By.desc("翻页动画：关闭，已选中")), 3_000))
         }
 
         ActivityScenario.launch<MainActivity>(
@@ -71,6 +77,14 @@ class ReaderSettingsPersistenceTest {
             assertTrue(device.openReaderSettings())
             assertTrue(device.wait(Until.hasObject(By.desc("字号：20")), 8_000))
             assertTrue(device.wait(Until.hasObject(By.desc("阅读模式：翻页，已选中")), 8_000))
+            assertTrue(device.scrollUntilTextVisible("关闭"))
+            assertTrue(device.hasObject(By.desc("翻页动画：关闭，已选中")))
         }
+    }
+
+    private fun UiDevice.chooseSetting(description: String) {
+        val option = wait(Until.findObject(By.desc(description)), 3_000)
+        assertNotNull(description, option)
+        assertTrue(description, clickObjectCenter(option!!))
     }
 }

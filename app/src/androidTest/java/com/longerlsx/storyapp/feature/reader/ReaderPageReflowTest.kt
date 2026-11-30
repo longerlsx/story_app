@@ -121,7 +121,12 @@ class ReaderPageReflowTest {
     }
 
     @Test
-    fun oneSwipeWaitsForUnpreparedNextChapterWithoutNeedingAnotherSwipe() {
+    fun oneSwipeWaitsForUnpreparedNextChapterWithoutNeedingAnotherSwipe() = coldChapterSwipe(true)
+
+    @Test
+    fun instantPageWaitsForUnpreparedNextChapterWithoutNeedingAnotherSwipe() = coldChapterSwipe(false)
+
+    private fun coldChapterSwipe(animationEnabled: Boolean) {
         val texts = listOf("甲章唯一正文。", "乙章唯一正文。" + "远山近水，风吹过河岸。".repeat(200))
         val book = Book("cold-neighbor", "未准备邻章", null, ImportSourceType.LOCAL_FILE,
             "cold.txt", "unused-cold-source", "UTF-8", "cold-hash",
@@ -151,7 +156,7 @@ class ReaderPageReflowTest {
                     themePalette = ReaderThemeResolver.resolveActivePalette(settings),
                     fontSize = 18.sp, lineHeight = 27.sp, paragraphSpacing = 12.dp,
                     activeHighlight = null, followTargetCharOffset = null,
-                    enableLongPress = false, dismissExpandedChrome = false,
+                    enableLongPress = false, dismissExpandedChrome = false, pageTurnAnimationEnabled = animationEnabled,
                     onRestartFromLocation = { _, _ -> }, onManualFollowInterruption = {},
                     onCrossChapter = {}, onConfirmed = { _, _, _ -> }, onToggleChrome = {},
                 )

@@ -2,6 +2,7 @@ package com.longerlsx.storyapp.feature.reader
 
 import android.content.Context
 import android.content.Intent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -11,6 +12,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.longerlsx.storyapp.MainActivity
+import com.longerlsx.storyapp.StoryApplication
 import com.longerlsx.storyapp.core.model.ReadingMode
 import com.longerlsx.storyapp.data.book.FileAnchorStore
 import com.longerlsx.storyapp.data.reader.ReaderSettingsStore
@@ -87,12 +89,22 @@ class ReaderNavigationInteractionTest {
             device.click(device.displayWidth * 9 / 10, y)
             device.click(device.displayWidth / 10, y)
             assertTrue("连续两次前进一次后退应停在乙章", device.wait(Until.hasObject(By.textContains("乙章唯一正文")), 5_000))
+            assertConfirmedChapter(device, 1, "乙")
         }
     }
 
     @Test
     fun consecutiveSwipesRetainAcceptedTurnsWhenTheNextFingerInterruptsAnimation() {
-        withThreeChapters { device ->
+        assertConsecutiveSwipes(animationEnabled = true)
+    }
+
+    @Test
+    fun consecutiveSwipesRetainAcceptedTurnsWithAnimationDisabled() {
+        assertConsecutiveSwipes(animationEnabled = false)
+    }
+
+    private fun assertConsecutiveSwipes(animationEnabled: Boolean) {
+        withThreeChapters(animationEnabled) { device ->
             val y = device.displayHeight / 2
             val left = device.displayWidth / 10
             val right = device.displayWidth * 8 / 10
@@ -152,19 +164,61 @@ class ReaderNavigationInteractionTest {
 
     @Test
     fun slowShortDragSpringsBackWithoutTurningOnRelease() {
-        withThreeChapters { device ->
+        assertSlowShortDragsStayOnPage(animationEnabled = true)
+    }
+
+    @Test
+    fun slowShortDragWithAnimationDisabledDoesNotTriggerTapOnRelease() {
+        assertSlowShortDragsStayOnPage(animationEnabled = false)
+    }
+
+    private fun assertSlowShortDragsStayOnPage(animationEnabled: Boolean) {
+        withThreeChapters(animationEnabled) { device ->
             val y = device.displayHeight / 2
-            // Cross touch slop, but stay well below a page turn and end inside the right tap zone.
+            device.click(device.displayWidth * 9 / 10, y)
+            assertConfirmedChapter(device, 1, "乙")
+            // Cross touch slop and release inside each tap zone from a page with both neighbors.
             device.swipe(device.displayWidth * 80 / 100, y, device.displayWidth * 76 / 100, y, 100)
             device.waitForIdle()
-            assertFalse("短距离拖动松手不应被当作右侧点击翻到乙章", device.wait(Until.hasObject(By.textContains("乙章唯一正文")), 1_200))
-            assertTrue("回弹后仍应显示原来的甲章正文", device.hasObject(By.textContains("甲章唯一正文")))
+            assertFalse("短拖不应被当作右侧点击翻到丙章", device.wait(Until.hasObject(By.textContains("丙章唯一正文")), 1_200))
+            assertConfirmedChapter(device, 1, "乙")
+            device.swipe(device.displayWidth * 20 / 100, y, device.displayWidth * 24 / 100, y, 100)
+            device.waitForIdle()
+            assertFalse("短拖不应被当作左侧点击翻到甲章", device.wait(Until.hasObject(By.textContains("甲章唯一正文")), 1_200))
+            assertConfirmedChapter(device, 1, "乙")
+            assertTrue(device.hasObject(By.textContains("乙章唯一正文")))
         }
     }
 
-    private fun withThreeChapters(block: (UiDevice) -> Unit) {
+    @Test
+    fun instantPageSystemScrollActionsChangeTheDisplayedTextAndSavedAnchor() {
+        withThreeChapters(animationEnabled = false) { device ->
+            device.click(device.displayWidth * 9 / 10, device.displayHeight / 2)
+            assertConfirmedChapter(device, 1, "乙")
+            fun perform(action: Int) {
+                val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
+                fun findPager(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                    if (node.isScrollable && node.actionList.any { it.id == action }) return node
+                    return (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let(::findPager) }
+                }
+                val pager = requireNotNull(root?.let(::findPager)) { "缺少系统翻页动作 $action" }
+                assertTrue(pager.performAction(action))
+            }
+            perform(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            assertConfirmedChapter(device, 2, "丙")
+            assertTrue(device.hasObject(By.textContains("丙章唯一正文")))
+            perform(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+            assertConfirmedChapter(device, 1, "乙")
+            assertTrue(device.hasObject(By.textContains("乙章唯一正文")))
+        }
+    }
+
+    private fun withThreeChapters(animationEnabled: Boolean = true, block: (UiDevice) -> Unit) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         resetStoryAppState(context)
+        val settings = (context.applicationContext as StoryApplication).readerSettingsStore
+        settings.save(settings.load().copy(pageTurnAnimationEnabled = animationEnabled))
+        runBlocking { settings.awaitPendingWrites() }
         val file = File(context.cacheDir, "navigation-sequence.txt").apply {
             writeText("第1章 甲\n甲章唯一正文。\n第2章 乙\n乙章唯一正文。\n第3章 丙\n丙章唯一正文。")
         }
@@ -175,9 +229,9 @@ class ReaderNavigationInteractionTest {
         }
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         ActivityScenario.launch<MainActivity>(intent).use {
-            assertTrue(device.wait(Until.hasObject(By.textContains("甲章唯一正文")), 8_000))
-            assertEquals(ReadingMode.PAGE, ReaderSettingsStore(context.filesDir).load().readingMode)
             assertConfirmedChapter(device, 0, "甲")
+            assertTrue("测试开始前必须显示甲章正文", device.hasObject(By.textContains("甲章唯一正文")))
+            assertEquals(ReadingMode.PAGE, ReaderSettingsStore(context.filesDir).load().readingMode)
             block(device)
         }
     }
