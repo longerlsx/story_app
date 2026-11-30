@@ -14,6 +14,7 @@
 | 导入/标题/章节切分 | 当前状态中的解析说明 → `ImportCoordinator` / `ChapterParser` 及其测试 |
 | 翻页/滚动/目录/设置 | 当前状态中的交互表 → `ReaderScreen` 及对应组件、定位和分页逻辑 |
 | 复测分页单手轻拨和翻页动画 | [两种手势的对照轨迹、动画开关与回归记录](superpowers/plans/2026-11-30-one-handed-page-turns.md) |
+| 屏蔽文本、批量撤销和听书跟随 | [全局规则、原文位置与离线实播的复测](superpowers/plans/2026-11-30-global-text-blocking.md) |
 | 听书/音色 | 当前状态中的离线听书 → `ReaderTtsService` / `OfflineReaderTtsEngine`；资源准备见[离线声音依赖](knowledge/offline-voice-dependencies.md) |
 | 复测连续短问句后的停顿 | [《日化人生[科研]》第4章原包复现、预取修复与录音对照](superpowers/plans/2026-11-13-ayato-continuous-playback.md#11月24日连续短问句接长句复测) |
 | 接续10月24日符号与停顿优化 | [正式计划与执行记录](superpowers/plans/2026-10-24-listening-symbols-and-pauses.md)：未知内容局部降级、ICU自然分段、语义PCM停顿、连续音轨与异步保存；最终状态由[当前概览](current-state.md)汇总 |
