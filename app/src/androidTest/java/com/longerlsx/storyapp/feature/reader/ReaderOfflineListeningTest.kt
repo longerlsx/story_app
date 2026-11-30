@@ -28,6 +28,7 @@ import com.longerlsx.storyapp.core.model.ImportSourceType
 import com.longerlsx.storyapp.core.model.ListeningProgress
 import com.longerlsx.storyapp.core.model.ReaderTtsSettings
 import com.longerlsx.storyapp.core.model.ReaderTtsTimerPreset
+import com.longerlsx.storyapp.data.reader.TextBlockRules
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsNotificationFactory
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsService
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsSessionState
@@ -609,8 +610,10 @@ class ReaderOfflineListeningTest {
         val durationMinutes = arguments.getString("durationMinutes", "30").toInt()
         require(durationMinutes == 15 || durationMinutes == 30) { "The long run supports the 15- or 30-minute timer preset" }
         val durationMillis = durationMinutes * 60_000L
+        val holdBlockEditor = arguments.getString("holdBlockEditor") == "true"
+        val opening = "路牌上有#号，旁边画着🙂，他看完后继续赶路。"
         val book = seedBook("offline-timed-listening", List(40) {
-            "路牌上有#号，旁边画着🙂，他看完后继续赶路。\n" + chapterBody(it + 1)
+            opening + "\n" + chapterBody(it + 1)
         })
         ActivityScenario.launch<MainActivity>(mainIntent()).use {
             awaitReader(book)
@@ -621,6 +624,15 @@ class ReaderOfflineListeningTest {
             }
             val startedAt = SystemClock.elapsedRealtime()
             assertEquals(ReaderTtsTimerPreset.Countdown(durationMinutes), controller.timerPreset)
+            if (holdBlockEditor) {
+                tapListeningControl("收起听书面板")
+                assertTrue("The timed fixture rule must be new", TextBlockRules.forContext(application).rules.value.none { it.text == opening })
+                assertTrue(device.longPressActionLabel(opening))
+                requireNotNull(device.wait(Until.findObject(By.text("屏蔽此文本")), 5_000)).click()
+                assertTrue(device.wait(Until.hasObject(By.desc("选择片段：$opening")), 5_000))
+                assertTrue(device.wait(Until.hasObject(By.text("加入屏蔽 1 条").enabled(true)), 5_000))
+                Log.i(TAG, "phase=blockEditorHeld chapter=0 timerMinutes=$durationMinutes")
+            }
             device.sleep()
             assertFalse(device.isScreenOn)
             val ttsSettings = application.readerSettingsStore.load().ttsSettings
@@ -674,6 +686,33 @@ class ReaderOfflineListeningTest {
             awaitCondition("timer stops actual audio", 5_000) { !audioManager.isMusicActive }
             assertFalse(device.isScreenOn)
             Log.i(TAG, "phase=timerStopped elapsedMs=$elapsed position=${progress(book.id)?.position()} activeSamples=$audioActiveSamples maxObservedInactiveMs=$maximumObservedInactiveMillis samplingMillis=2000")
+            if (holdBlockEditor) confirmAndUndoAfterTimer(book.id, opening)
+        }
+    }
+
+    private fun confirmAndUndoAfterTimer(bookId: String, opening: String) {
+        val rules = TextBlockRules.forContext(application)
+        val stoppedAt = progress(bookId)?.position()
+        val marker = "blockAfterTimer=${SystemClock.elapsedRealtime()}"
+        Log.i(TAG, marker)
+        device.wakeUp()
+        device.pressMenu()
+        assertTrue("Editor must retain its original text after later chapters played",
+            device.wait(Until.hasObject(By.desc("选择片段：$opening")), 5_000))
+        try {
+            requireNotNull(device.wait(Until.findObject(By.text("加入屏蔽 1 条").enabled(true)), 5_000)).click()
+            awaitCondition("original selection saved after timer expiry", 5_000) { rules.rules.value.any { it.text == opening && it.enabled } }
+            assertEquals(ReaderTtsSessionState.STOPPED_BY_TIMER, controller.playbackState)
+            requireNotNull(device.wait(Until.findObject(By.text("撤销")), 4_000)).click()
+            awaitCondition("batch undo persisted", 5_000) { rules.rules.value.none { it.text == opening } }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            assertEquals(ReaderTtsSessionState.STOPPED_BY_TIMER, controller.playbackState)
+            assertEquals(stoppedAt, progress(bookId)?.position())
+            assertFalse(audioManager.isMusicActive)
+            assertFalse("Saving or undoing cannot start another utterance", offlineEventsSince(marker).contains("playStart "))
+            Log.i(TAG, "phase=blockAfterTimerPassed saved=true undone=true position=$stoppedAt")
+        } finally {
+            rules.rules.value.firstOrNull { it.text == opening }?.let(rules::delete)
         }
     }
 

@@ -2,6 +2,7 @@ package com.longerlsx.storyapp.feature.reader
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -51,12 +52,30 @@ fun ReaderSettingsSheet(
     settings: ReaderSettings,
     themePalette: ReaderThemePalette,
     onUpdateSettings: (ReaderSettings) -> Unit,
+) = ReaderSettingsSheet(settings, themePalette, onUpdateSettings, blockRuleCount = 0, onManageBlockedText = null)
+
+@Composable
+fun ReaderSettingsSheet(
+    settings: ReaderSettings,
+    themePalette: ReaderThemePalette,
+    onUpdateSettings: (ReaderSettings) -> Unit,
+    blockRuleCount: Int,
+    onManageBlockedText: (() -> Unit)?,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         ReaderReadingSettingsBody(settings, themePalette, onUpdateSettings)
+        if (onManageBlockedText != null) {
+            HorizontalDivider(color = themePalette.outline)
+            Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onManageBlockedText)
+                .heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("屏蔽文本", Modifier.weight(1f), color = themePalette.content,
+                    style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Text("$blockRuleCount 条　›", color = themePalette.subtleContent)
+            }
+        }
     }
 }
 

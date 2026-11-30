@@ -60,6 +60,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
@@ -88,6 +90,7 @@ import com.longerlsx.storyapp.core.model.ReadingAnchor
 import com.longerlsx.storyapp.core.model.ReadingMode
 import com.longerlsx.storyapp.core.model.ReadingProgress
 import com.longerlsx.storyapp.data.book.BookRepository
+import com.longerlsx.storyapp.data.reader.TextBlockRules
 import com.longerlsx.storyapp.data.reader.ReaderSettingsStore
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTextStartLocation
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTextStartLocator
@@ -162,8 +165,7 @@ fun ReaderScreen(
             onBack = onBack,
         )
 
-        is ReaderScreenState.Ready -> ReaderReadyContent(
-            padding = PaddingValues(0.dp),
+        is ReaderScreenState.Ready -> ReaderWithBlockedText(
             state = state,
             repository = repository,
             settingsStore = settingsStore,
@@ -216,9 +218,16 @@ private fun ReaderNotFoundContent(
     }
 }
 
+private class ReaderBlockSession(initial: ReadingAnchor, initialPalette: ReaderThemePalette) {
+    val chrome = mutableStateOf(ReaderChromeMode.READING_ONLY)
+    var rawAnchor = initial
+    var readHere: () -> Unit = {}
+    var palette by mutableStateOf(initialPalette)
+    var controlsHeight by mutableStateOf(0.dp)
+}
+
 @Composable
-private fun ReaderReadyContent(
-    padding: PaddingValues,
+private fun ReaderWithBlockedText(
     state: ReaderScreenState.Ready,
     repository: BookRepository,
     settingsStore: ReaderSettingsStore,
@@ -228,7 +237,74 @@ private fun ReaderReadyContent(
     onListeningOpenHandled: () -> Unit,
 ) {
     val context = LocalContext.current
+    val store = remember(context) { TextBlockRules.forContext(context) }
+    val rules by store.rules.collectAsState()
+    val activeRules = remember(rules) { rules.filter { it.enabled } }
+    val ui = remember(state.book.id) { ReaderTextBlockUiState() }
+    val session = remember(state.book.id) {
+        ReaderBlockSession(ReadingAnchor(state.initialChapterIndex, state.initialCharOffset),
+            ReaderThemeResolver.resolveActivePalette(settingsStore.load()))
+    }
+    LaunchedEffect(ui.selectionOpen) { if (!ui.selectionOpen) session.readHere = {} }
+    Box(Modifier.fillMaxSize().background(session.palette.background)) {
+        key(state.book.id, activeRules) {
+            var retry by remember { mutableIntStateOf(0) }
+            var error by remember(retry) { mutableStateOf<String?>(null) }
+            val book by produceState<ReaderFilteredBook?>(
+                initialValue = if (activeRules.isEmpty()) ReaderFilteredBook(repository, state.book.id, state.chapters) else null,
+                key1 = retry,
+            ) {
+                if (activeRules.isNotEmpty()) try {
+                    value = ReaderFilteredBook.prepare(repository, state.book.id, state.chapters, activeRules, session.rawAnchor)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    error = failure.message ?: "正文读取失败"
+                }
+            }
+            val snapshot = book
+            if (snapshot == null || snapshot.allHidden) {
+                SideEffect { session.controlsHeight = 0.dp }
+                Column(Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(error ?: if (snapshot == null) "正在准备正文…" else "本书正文已全部屏蔽",
+                        color = session.palette.content)
+                    if (snapshot?.allHidden == true) Button(onClick = ui::openManagement) { Text("管理屏蔽规则") }
+                    if (error != null) Button(onClick = { retry++ }) { Text("重试") }
+                    if (snapshot?.allHidden == true || error != null) Button(onClick = onBack) { Text("返回书架") }
+                }
+            } else {
+                val opening = remember(snapshot) { snapshot.locate(session.rawAnchor) }
+                ReaderReadyContent(PaddingValues(0.dp),
+                    state.copy(chapters = snapshot.chapters, initialChapterIndex = opening.chapterIndex,
+                        initialCharOffset = opening.charOffset), snapshot, settingsStore, ttsController,
+                    onBack, listeningOpenRequest, onListeningOpenHandled, ui, session, rules.size)
+            }
+        }
+        ReaderTextBlockOverlay(ui, store, session.palette, onReadHere = { session.readHere() },
+            undoBottomPadding = session.controlsHeight + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding())
+    }
+}
+
+@Composable
+private fun ReaderReadyContent(
+    padding: PaddingValues,
+    state: ReaderScreenState.Ready,
+    repository: ReaderFilteredBook,
+    settingsStore: ReaderSettingsStore,
+    ttsController: ReaderTtsController,
+    onBack: () -> Unit,
+    listeningOpenRequest: ReaderTtsStartRequest?,
+    onListeningOpenHandled: () -> Unit,
+    blockUi: ReaderTextBlockUiState,
+    blockSession: ReaderBlockSession,
+    blockRuleCount: Int,
+) {
+    val context = LocalContext.current
     val rootDensity = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    var pressedChapter by remember { mutableStateOf<Int?>(null) }
     val storyApplication = remember(context) {
         context.applicationContext as StoryApplication
     }
@@ -238,9 +314,7 @@ private fun ReaderReadyContent(
         ReaderPositionState(ReadingAnchor(state.initialChapterIndex, state.initialCharOffset))
     }
     val selectedChapterIndex = position.confirmedAnchor.chapterIndex
-    var chromeMode by remember(state.book.id) {
-        mutableStateOf(ReaderChromeMode.READING_ONLY)
-    }
+    var chromeMode by blockSession.chrome
     var lastChromeInteractionAtMs by remember(state.book.id) {
         mutableStateOf<Long?>(null)
     }
@@ -282,9 +356,9 @@ private fun ReaderReadyContent(
     }
     LaunchedEffect(state.book.id, listeningOpenRequest) {
         val request = listeningOpenRequest?.takeIf { it.bookId == state.book.id } ?: return@LaunchedEffect
-        if (state.chapters.any { it.chapterIndex == request.chapterIndex }) {
+        if (repository.containsSourceChapter(request.chapterIndex)) {
             lastManualFollowInterruptionAtMs = null
-            position.jump(ReadingAnchor(request.chapterIndex, request.charOffset))
+            position.jump(repository.locate(ReadingAnchor(request.chapterIndex, request.charOffset)))
             chromeMode = ReaderChromeMode.READING_ONLY
         } else {
             localListeningError = "听书章节已不存在，请从目录选择正文。"
@@ -342,9 +416,6 @@ private fun ReaderReadyContent(
             position.request?.let { position.fail(it.id, failed.message) }
         }
     }
-    val chapterTextByIndex = remember(scrollFeed) {
-        scrollFeed.associate { it.chapter.chapterIndex to it.text }
-    }
     val initialScrollItemIndex = remember(state.book.id, state.initialChapterIndex, state.chapters) {
         state.chapters.indexOfFirst { it.chapterIndex == state.initialChapterIndex }
             .takeIf { it >= 0 }
@@ -387,6 +458,7 @@ private fun ReaderReadyContent(
     val activeBrightness = ReaderBrightnessResolver.resolveActiveBrightness(selectedSettings)
     val brightnessOverlayAlpha = ((1f - activeBrightness).coerceIn(0f, 1f) * 0.42f)
 
+    SideEffect { blockSession.palette = themePalette }
     ReaderSystemBarsEffect(themePalette = themePalette)
 
     fun visibleScrollAnchor(): ReadingAnchor? {
@@ -442,10 +514,13 @@ private fun ReaderReadyContent(
                 if (position.recordViewport(anchor)) rememberScrollViewport(anchor)
             }
         }
-        return ReadingProgress(state.book.id, position.confirmedAnchor, confirmedMode, storyApplication.nextReadingProgressTimestamp())
+        val displayed = position.confirmedAnchor
+        val raw = displayed.copy(charOffset = repository.rawOffset(displayed.chapterIndex, displayed.charOffset))
+        blockSession.rawAnchor = raw
+        return ReadingProgress(state.book.id, raw, confirmedMode, storyApplication.nextReadingProgressTimestamp())
     }
 
-    fun queueCurrentProgress() = captureProgress()?.let { storyApplication.persistReadingProgress(it, repository) }
+    fun queueCurrentProgress() = captureProgress()?.let { storyApplication.persistReadingProgress(it, repository.source) }
 
     fun leaveReader() {
         val pendingSave = queueCurrentProgress()
@@ -607,7 +682,7 @@ private fun ReaderReadyContent(
         return ReaderTtsStartRequestFactory.create(
             book = state.book,
             chapters = state.chapters,
-            startLocation = explicitLocation,
+            startLocation = explicitLocation.copy(charOffset = repository.rawOffset(explicitLocation.chapterIndex, explicitLocation.charOffset)),
         )
     }
 
@@ -673,7 +748,7 @@ private fun ReaderReadyContent(
             ttsRuntime.playbackState == ReaderTtsSessionState.FAILED) {
             segment?.let {
                 buildTtsStartRequest(ReaderTextStartLocation(it.chapterIndex,
-                    snapshot.nextRecoverableCharOffset ?: it.startCharOffset))
+                    repository.visibleOffset(it.chapterIndex, snapshot.nextRecoverableCharOffset ?: it.startCharOffset)))
             } ?: lastListeningStartRequest
         } else null
         if (failedRequest != null) startTtsRequest(failedRequest) else startTtsFromCurrentLocation()
@@ -684,12 +759,18 @@ private fun ReaderReadyContent(
         runtimeState = ttsRuntime,
     )
 
-    fun restartTtsFromLocation(location: ReaderTextStartLocation) {
-        if (!currentBookTtsSession.isOngoing) {
+    // Gesture handlers can outlive the composition in which listening first started.
+    fun hasLiveListeningSession(): Boolean {
+        val runtime = ttsController.runtimeState.value
+        return runtime.currentBookId == state.book.id && runtime.playbackState.isOngoingSession()
+    }
+
+    fun restartTtsFromLocation(location: ReaderTextStartLocation, chapterText: String) {
+        if (!hasLiveListeningSession()) {
             return
         }
         pendingRestartVisualRange = location.restartVisualRangeOrNull(
-            chapterText = chapterTextByIndex[location.chapterIndex].orEmpty(),
+            chapterText = chapterText,
         )
         lastManualFollowInterruptionAtMs = null
         ttsController.restartFromLocation(
@@ -700,25 +781,38 @@ private fun ReaderReadyContent(
     fun restartTtsFromPressedOffset(
         chapterIndex: Int,
         pressedCharOffset: Int,
+        chapterText: String,
     ) {
         val location = ReaderTextStartLocator.resolveRestartLocation(
             chapterIndex = chapterIndex,
-            text = chapterTextByIndex[chapterIndex].orEmpty(),
+            text = chapterText,
             pressedCharOffset = pressedCharOffset,
             nonBodyRanges = emptyList(),
         ) ?: return
-        restartTtsFromLocation(location)
+        restartTtsFromLocation(location, chapterText)
+    }
+
+    fun openPressedText(chapterIndex: Int, offset: Int, displayed: String) {
+        val projection = repository.selection(chapterIndex, displayed)
+        val raw = projection.rawOffset(offset)
+        blockUi.openSelection(projection, raw, hasLiveListeningSession())
+        if (blockUi.selectionOpen) {
+            pressedChapter = chapterIndex
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            queueCurrentProgress()
+            blockSession.readHere = { restartTtsFromPressedOffset(chapterIndex, offset, displayed) }
+        }
     }
 
     fun markManualFollowInterruption() {
-        if (!currentBookTtsSession.isOngoing) {
+        if (!hasLiveListeningSession()) {
             return
         }
         lastManualFollowInterruptionAtMs = SystemClock.elapsedRealtime()
     }
 
     fun stopTtsForNavigation() {
-        if (currentBookTtsSession.isOngoing) {
+        if (hasLiveListeningSession()) {
             ttsController.stopByNavigation()
         }
     }
@@ -739,12 +833,19 @@ private fun ReaderReadyContent(
     val livePlaybackVisualRange = ReaderTtsActiveVisualRangeResolver.resolveLiveRange(
         runtimeState = ttsRuntime,
         currentBookSession = currentBookTtsSession,
-    )
+    )?.let { range ->
+        range.copy(startCharOffset = repository.visibleOffset(range.chapterIndex, range.startCharOffset),
+            endCharOffset = repository.visibleOffset(range.chapterIndex, range.endCharOffset))
+    }?.takeIf { it.endCharOffset > it.startCharOffset && state.chapters.any { chapter -> chapter.chapterIndex == it.chapterIndex } }
     val activePlaybackVisualRange = ReaderTtsActiveVisualRangeResolver.resolveActiveRange(
         pendingRange = pendingRestartVisualRange,
         liveRange = livePlaybackVisualRange,
     )
-    val isFollowSuppressed = ReaderTtsFollowSuppressionPolicy.shouldSuppressFollow(
+    val displayedHighlight = blockUi.highlightRange?.let { range ->
+        pressedChapter?.let { chapter -> ReaderTtsActiveVisualRange(chapter,
+            repository.visibleOffset(chapter, range.first), repository.visibleOffset(chapter, range.last + 1)) }
+    } ?: activePlaybackVisualRange
+    val isFollowSuppressed = blockUi.selectionOpen || ReaderTtsFollowSuppressionPolicy.shouldSuppressFollow(
         lastInterruptionAtMs = lastManualFollowInterruptionAtMs,
         nowMs = SystemClock.elapsedRealtime(),
     )
@@ -1035,7 +1136,7 @@ private fun ReaderReadyContent(
                 lineHeight = contentLineHeight,
                 paragraphSpacing = paragraphSpacing,
                 listState = scrollListState,
-                activeHighlightRangeByChapter = activePlaybackVisualRange
+                activeHighlightRangeByChapter = displayedHighlight
                     ?.let { activeRange ->
                         mapOf(
                             activeRange.chapterIndex to ReaderTtsCharacterRange(
@@ -1045,13 +1146,8 @@ private fun ReaderReadyContent(
                         )
                     }
                     .orEmpty(),
-                enableLongPressRestart = isCurrentBookTtsOngoing && !retainPageUntilScrollConfirmed,
-                onRestartFromLocation = { chapterIndex, charOffset ->
-                    restartTtsFromPressedOffset(
-                        chapterIndex = chapterIndex,
-                        pressedCharOffset = charOffset,
-                    )
-                },
+                enableLongPress = !retainPageUntilScrollConfirmed,
+                onLongPressBody = ::openPressedText,
                 onBodyMetricsChanged = onScrollBodyMetricsChanged,
                 onBodyMetricsDisposed = onScrollBodyMetricsDisposed,
                 onCenterTap = {
@@ -1078,16 +1174,16 @@ private fun ReaderReadyContent(
                 fontSize = contentFontSize,
                 lineHeight = contentLineHeight,
                 paragraphSpacing = paragraphSpacing,
-                activeHighlight = activePlaybackVisualRange,
+                activeHighlight = displayedHighlight,
                 followTargetCharOffset = resolvePageFollowTargetCharOffset(
                     playbackSnapshot = ttsRuntime.playbackSnapshot,
                     selectedChapterIndex = selectedChapterIndex,
-                    isFollowSuppressed = isFollowSuppressed || !readerForeground || !isCurrentBookTtsPlaying,
-                ),
-                enableLongPress = isCurrentBookTtsOngoing,
+                    isFollowSuppressed = isFollowSuppressed || !readerForeground || !isCurrentBookTtsPlaying || livePlaybackVisualRange == null,
+                )?.let { repository.visibleOffset(selectedChapterIndex, it) },
+                enableLongPress = true,
                 dismissExpandedChrome = chromeMode == ReaderChromeMode.SETTINGS_EXPANDED ||
                     chromeMode == ReaderChromeMode.LISTENING_EXPANDED,
-                onRestartFromLocation = { chapterIndex, charOffset -> restartTtsFromPressedOffset(chapterIndex, charOffset) },
+                onLongPressBody = ::openPressedText,
                 onManualFollowInterruption = ::markManualFollowInterruption,
                 onCrossChapter = ::stopTtsForNavigation,
                 onConfirmed = { _, _, _ ->
@@ -1130,7 +1226,7 @@ private fun ReaderReadyContent(
                         paragraphSpacing = look.paragraphSpacing,
                         pageTopPadding = look.topPadding,
                         pageBottomPadding = look.bottomPadding,
-                        highlightRange = activePlaybackVisualRange?.takeIf { it.chapterIndex == page.chapter.chapterIndex }
+                        highlightRange = displayedHighlight?.takeIf { it.chapterIndex == page.chapter.chapterIndex }
                             ?.let { ReaderTtsCharacterRange(it.startCharOffset, it.endCharOffset) },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -1178,10 +1274,14 @@ private fun ReaderReadyContent(
             )
         }
 
+        if (chromeMode == ReaderChromeMode.READING_ONLY && !ttsToggleUiState.showImmersiveAction) {
+            SideEffect { blockSession.controlsHeight = 0.dp }
+        }
         if (chromeMode != ReaderChromeMode.READING_ONLY || ttsToggleUiState.showImmersiveAction) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .onSizeChanged { blockSession.controlsHeight = with(rootDensity) { it.height.toDp() } }
                     .fillMaxWidth(),
             ) {
                 ReaderControls(
@@ -1248,6 +1348,7 @@ private fun ReaderReadyContent(
                                     settings = requestedSettings,
                                     themePalette = themePalette,
                                     onUpdateSettings = ::updateReaderSettings,
+                                    blockRuleCount = blockRuleCount, onManageBlockedText = blockUi::openManagement,
                                 )
                             }
                         }
@@ -1315,8 +1416,8 @@ private fun ScrollReaderContent(
     paragraphSpacing: androidx.compose.ui.unit.Dp,
     listState: LazyListState,
     activeHighlightRangeByChapter: Map<Int, ReaderTtsCharacterRange>,
-    enableLongPressRestart: Boolean,
-    onRestartFromLocation: (chapterIndex: Int, charOffset: Int) -> Unit,
+    enableLongPress: Boolean,
+    onLongPressBody: (chapterIndex: Int, charOffset: Int, chapterText: String) -> Unit,
     onBodyMetricsChanged: (chapterIndex: Int, bodyMetrics: ReaderScrollBodyMetrics) -> Unit,
     onBodyMetricsDisposed: (chapterIndex: Int) -> Unit,
     onCenterTap: () -> Unit,
@@ -1400,9 +1501,9 @@ private fun ScrollReaderContent(
                             paragraphSpacing = paragraphSpacing,
                             highlightRange = activeHighlightRangeByChapter[chapterContent.chapter.chapterIndex],
                             onLinesChanged = { renderedLines = it },
-                            onLongPressCharOffset = if (enableLongPressRestart) {
+                            onLongPressCharOffset = if (enableLongPress) {
                                 { charOffset ->
-                                    onRestartFromLocation(chapterContent.chapter.chapterIndex, charOffset)
+                                    onLongPressBody(chapterContent.chapter.chapterIndex, charOffset, chapterContent.text)
                                 }
                             } else {
                                 null
@@ -1493,6 +1594,8 @@ private fun ReaderParagraphContent(
     onLinesChanged: ((List<ReaderPageLine>) -> Unit)? = null,
 ) {
     val paragraphs = remember(text) { ReaderParagraphModel.toDisplayParagraphs(text) }
+    val currentLongPress by rememberUpdatedState(onLongPressCharOffset)
+    val currentTap by rememberUpdatedState(onTapText)
     val paragraphTextStyle = remember(fontSize, lineHeight, includeFontPadding) {
         TextStyle(
             fontSize = fontSize,
@@ -1546,13 +1649,14 @@ private fun ReaderParagraphContent(
                     (onLongPressCharOffset != null || onTapText != null) &&
                     paragraph.endCharOffset > paragraph.startCharOffset
                 ) {
-                    Modifier.pointerInput(paragraph, onTapText, onLongPressCharOffset) {
+                    Modifier.pointerInput(paragraph, baseCharOffset, indentedStyle, paragraphSpacing, LocalDensity.current,
+                        onTapText != null, onLongPressCharOffset != null) {
                         detectTapGestures(
                             onTap = {
-                                onTapText?.invoke()
+                                currentTap?.invoke()
                             },
                             onLongPress = { pressOffset ->
-                                val restartFromOffset = onLongPressCharOffset ?: return@detectTapGestures
+                                val restartFromOffset = currentLongPress ?: return@detectTapGestures
                                 val layoutResult = textLayoutResult ?: return@detectTapGestures
                                 val localCharOffset = layoutResult.resolveBodyCharOffset(pressOffset)
                                 restartFromOffset(

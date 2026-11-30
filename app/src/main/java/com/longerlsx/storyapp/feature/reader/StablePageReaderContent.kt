@@ -81,7 +81,7 @@ internal fun StablePageReaderContent(
     followTargetCharOffset: Int?,
     enableLongPress: Boolean,
     dismissExpandedChrome: Boolean,
-    onRestartFromLocation: (Int, Int) -> Unit,
+    onLongPressBody: (Int, Int, String) -> Unit,
     onManualFollowInterruption: () -> Unit,
     onCrossChapter: () -> Unit,
     onConfirmed: (Int, List<ReaderPageSlice>, Int) -> Unit,
@@ -100,7 +100,7 @@ internal fun StablePageReaderContent(
     val crossChapterCallback by rememberUpdatedState(onCrossChapter)
     val interruptCallback by rememberUpdatedState(onManualFollowInterruption)
     val toggleCallback by rememberUpdatedState(onToggleChrome)
-    val restartCallback by rememberUpdatedState(onRestartFromLocation)
+    val pressCallback by rememberUpdatedState(onLongPressBody)
     val dismissChrome by rememberUpdatedState(dismissExpandedChrome)
     val chapterIndices = remember(chapters) { chapters.map { it.chapterIndex } }
 
@@ -489,7 +489,7 @@ internal fun StablePageReaderContent(
                         val input = display.gesture
                         if (input?.claim != PageGestureClaim.HORIZONTAL_DRAG) {
                             if (input != null) display.gesture = input.copy(claim = PageGestureClaim.TEXT_LONG_PRESS)
-                            restartCallback(page.chapter.chapterIndex, offset)
+                            pressCallback(page.chapter.chapterIndex, offset, page.chapter.text)
                         }
                     }
                 } else null,
@@ -567,7 +567,7 @@ internal data class PageAppearance(
             topPadding == other.topPadding && bottomPadding == other.bottomPadding
 }
 
-internal data class ChapterPages(val chapterIndex: Int, val layout: ReaderPageLayoutKey, val pages: List<ReaderPageSlice>)
+internal data class ChapterPages(val chapterIndex: Int, val layout: ReaderPageLayoutKey, val pages: List<ReaderPageSlice>, val text: String)
 
 internal data class WindowPage(val chapter: ChapterPages, val pageIndex: Int) {
     val slice get() = chapter.pages[pageIndex]
@@ -689,7 +689,7 @@ internal class ChapterPageCalculations(
                 }
             }
             currentCoroutineContext().ensureActive()
-            ChapterPages(chapter, layout, result).also { cache[chapter to layout] = it }
+            ChapterPages(chapter, layout, result, content).also { cache[chapter to layout] = it }
         }
     }
 

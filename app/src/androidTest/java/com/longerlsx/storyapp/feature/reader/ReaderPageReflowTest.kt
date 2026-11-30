@@ -85,7 +85,7 @@ class ReaderPageReflowTest {
                     fontSize = 18.sp, lineHeight = 27.sp, paragraphSpacing = 12.dp,
                     activeHighlight = null, followTargetCharOffset = null,
                     enableLongPress = false, dismissExpandedChrome = false,
-                    onRestartFromLocation = { _, _ -> }, onManualFollowInterruption = {},
+                    onLongPressBody = { _, _, _ -> }, onManualFollowInterruption = {},
                     onCrossChapter = {}, onConfirmed = { _, _, _ -> }, onToggleChrome = {},
                 )
             }
@@ -157,7 +157,7 @@ class ReaderPageReflowTest {
                     fontSize = 18.sp, lineHeight = 27.sp, paragraphSpacing = 12.dp,
                     activeHighlight = null, followTargetCharOffset = null,
                     enableLongPress = false, dismissExpandedChrome = false, pageTurnAnimationEnabled = animationEnabled,
-                    onRestartFromLocation = { _, _ -> }, onManualFollowInterruption = {},
+                    onLongPressBody = { _, _, _ -> }, onManualFollowInterruption = {},
                     onCrossChapter = {}, onConfirmed = { _, _, _ -> }, onToggleChrome = {},
                 )
             }
@@ -217,7 +217,7 @@ class ReaderPageReflowTest {
                     paragraphSpacing = (settings.fontSizeSp * settings.paragraphSpacingEm).coerceIn(8f, 36f).dp,
                     activeHighlight = null, followTargetCharOffset = null,
                     enableLongPress = false, dismissExpandedChrome = false,
-                    onRestartFromLocation = { _, _ -> }, onManualFollowInterruption = {},
+                    onLongPressBody = { _, _, _ -> }, onManualFollowInterruption = {},
                     onCrossChapter = {}, onConfirmed = { _, _, _ -> }, onToggleChrome = {},
                 )
             }
@@ -315,7 +315,7 @@ class ReaderPageReflowTest {
                     followTargetCharOffset = null,
                     enableLongPress = false,
                     dismissExpandedChrome = false,
-                    onRestartFromLocation = { _, _ -> },
+                    onLongPressBody = { _, _, _ -> },
                     onManualFollowInterruption = {},
                     onCrossChapter = {},
                     onConfirmed = { _, pages, index ->

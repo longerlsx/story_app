@@ -67,7 +67,7 @@ class ReaderPageTurnVisualTest {
                     followTargetCharOffset = null,
                     enableLongPress = true,
                     dismissExpandedChrome = false,
-                    onRestartFromLocation = { chapter, offset -> restarts += ReadingAnchor(chapter, offset) },
+                    onLongPressBody = { chapter, offset, _ -> restarts += ReadingAnchor(chapter, offset) },
                     onManualFollowInterruption = {},
                     onCrossChapter = {},
                     onConfirmed = { _, _, _ -> },

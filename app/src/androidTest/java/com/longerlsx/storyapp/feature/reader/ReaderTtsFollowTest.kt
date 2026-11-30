@@ -311,8 +311,8 @@ class ReaderTtsFollowTest {
         composeRule.onNodeWithText("第二段正文")
             .assertIsDisplayed()
             .performTouchInput { longClick() }
+        composeRule.onNodeWithText("从此处朗读").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { restartRequests.size == 1 }
-        composeRule.onNodeWithText("从这里重新朗读").assertDoesNotExist()
 
         composeRule.runOnIdle {
             assertEquals(1, restartRequests.size)
@@ -370,6 +370,7 @@ class ReaderTtsFollowTest {
         composeRule.onNodeWithText("第二段命中正文。第三句。")
             .assertIsDisplayed()
             .performTouchInput { longClick() }
+        composeRule.onNodeWithText("从此处朗读").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             restartRequests.size == 1
         }
@@ -433,6 +434,7 @@ class ReaderTtsFollowTest {
         composeRule.onNodeWithText(secondParagraph)
             .assertIsDisplayed()
             .performTouchInput { longClick() }
+        composeRule.onNodeWithText("从此处朗读").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             restartRequests.size == 1
         }
