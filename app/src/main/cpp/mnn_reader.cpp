@@ -109,13 +109,18 @@ public:
         schedule.backendConfig = &backend;
         runtime_.reset(Runtime::createRuntimeManager(schedule), Runtime::destroy);
         if (!runtime_) throw std::runtime_error("Could not create MNN CPU runtime");
+        // All-Low produced non-finite encoder output in the Android comparison.
+        // Keep text/encoder/duration High; only reverse Flow + decoder use Low.
+        backend.precision = MNN::BackendConfig::Precision_Low;
+        decodeRuntime_.reset(Runtime::createRuntimeManager(schedule), Runtime::destroy);
+        if (!decodeRuntime_) throw std::runtime_error("Could not create MNN decoder runtime");
         bert_ = load(directory, "bert-distilled-voine.mnn",
-                     {"input_ids", "attention_mask"}, {"hidden_state"});
+                     {"input_ids", "attention_mask"}, {"hidden_state"}, runtime_);
         encoder_ = load(directory, "enc.mnn",
                         {"phones", "lengths", "sid", "tone", "language", "bert", "ja_bert"},
-                        {"x", "m", "logs", "mask", "g"});
-        duration_ = load(directory, "duration.mnn", {"x", "mask", "g", "noise"}, {"logw"});
-        decoder_ = load(directory, "decode.mnn", {"z_p", "ymask", "g"}, {"pcm"});
+                        {"x", "m", "logs", "mask", "g"}, runtime_);
+        duration_ = load(directory, "duration.mnn", {"x", "mask", "g", "noise"}, {"logw"}, runtime_);
+        decoder_ = load(directory, "decode.mnn", {"z_p", "ymask", "g"}, {"pcm"}, decodeRuntime_);
     }
 
     std::vector<float> generate(const Inputs& input) {
@@ -202,21 +207,23 @@ public:
 
 private:
     ModulePtr load(const std::string& directory, const char* filename,
-                   const std::vector<std::string>& inputs, const std::vector<std::string>& outputs) {
+                   const std::vector<std::string>& inputs, const std::vector<std::string>& outputs,
+                   const std::shared_ptr<Runtime>& runtime) {
         const auto path = directory + "/" + filename;
         if (!std::ifstream(path, std::ios::binary).good()) {
             throw std::runtime_error(std::string("Missing MNN model: ") + filename);
         }
         Module::Config config;
         config.shapeMutable = true;
-        ModulePtr result(Module::load(inputs, outputs, path.c_str(), runtime_, &config), Module::destroy);
+        ModulePtr result(Module::load(inputs, outputs, path.c_str(), runtime, &config), Module::destroy);
         if (!result) throw std::runtime_error(std::string("Could not load MNN model: ") + filename);
         result->setIsTraining(false);
         return result;
     }
 
-    // Destruction order matters: modules release before their shared runtime.
+    // Destruction order matters: modules release before both persistent runtimes.
     std::shared_ptr<Runtime> runtime_;
+    std::shared_ptr<Runtime> decodeRuntime_;
     ModulePtr bert_{nullptr, Module::destroy}, encoder_{nullptr, Module::destroy};
     ModulePtr duration_{nullptr, Module::destroy}, decoder_{nullptr, Module::destroy};
     std::mt19937 random_{114514};

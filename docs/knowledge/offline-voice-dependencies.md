@@ -12,13 +12,13 @@
 | --- | --- |
 | 声学模型 | guetLzy/Bert-vits2 `G_114000.pth`，HF修订 `3f036204bd5a1daa902bf0d2d0b6bbedb420bff4`；SID7；官方BV2 1.1.1代码 `f046571ad63592c0b424e40a429e34182ca41357`，Flow4层 |
 | 蒸馏BERT | Voine v2.0.0 APK中文模型，token级 `[1,N,1024]`，按 word2ph 扩展；不添加 Voine2.3 特征归一化 |
-| 精度 | 声学FP32存储；蒸馏BERT为FP16存储；MNN CPU `Precision_High`、两线程、持久共享RuntimeManager |
+| 精度 | 声学FP32存储；蒸馏BERT为FP16存储；MNN CPU两线程；BERT/enc/duration共用持久High运行时，decode使用独立持久Low运行时（支持ARM82时使用FP16） |
 | 模型输入 | 112音素、中文language ID **0**、tone offset 0、blank0、中文BERT1024／日文零特征768；SID7 |
 | 合成 | noise0.6，noiseW0.8，SDP0.2，length1；自然速生成后在播放端变速 |
 | 原生依赖 | MNN3.5，代码 `8d9f6131ac3ea61cde7e1d0edab52f56c7420926`；cppjieba `340de007f96d2a476fa1b2b525c2b1e4fea4b4a7`／limonp `5c82a3f17e4e0adc6a5decfe245054b0ed533d1a` |
 | 构建 | ARM64、NDK28.2.13676358、CMake3.22.1；JNI为 `libstory_mnn.so`，链接MNN与Express，16KiB对齐 |
 
-资源准备仍用 `scripts/prepare-offline-voice.sh`；该入口现仅准备 MNN。它验证桌面已经导出并确认的四个模型摘要、固定Voine原APK与运行库，生成中文读音表和安装清单。模型在 `.local-tts/audition-models/guetlzy-mnn-20261113`，原APK在 `.local-tts/audition-models/bert-vits2-mnn-20261112`；缺失时脚本明确停止，不能用别的 BV2 版本权重冒充。恢复来源及转换验证见[桌面MNN转换记录](../../app/build/outputs/ayato-mnn-cost-20261113/README.md)和[蒸馏替换记录](../../app/build/outputs/ayato-distilled-cost-20261113/README.md)。不把原版1.2GB BERT打进包。
+资源准备仍用 `scripts/prepare-offline-voice.sh`；该入口现仅准备 MNN。它验证桌面已经导出并确认的四个模型摘要、固定Voine原APK与运行库，生成中文读音表和安装清单。资源准备需与Gradle串行，完整准备后才发布资产目录。模型在 `.local-tts/audition-models/guetlzy-mnn-20261113`，原APK在 `.local-tts/audition-models/bert-vits2-mnn-20261112`；缺失时脚本明确停止，不能用别的 BV2 版本权重冒充。恢复来源及转换验证见[桌面MNN转换记录](../../app/build/outputs/ayato-mnn-cost-20261113/README.md)和[蒸馏替换记录](../../app/build/outputs/ayato-distilled-cost-20261113/README.md)。不把原版1.2GB BERT打进包。
 
 | 文件 | SHA256 |
 | --- | --- |
@@ -32,6 +32,10 @@ Gradle只收 `.local-tts/ayato/assets`。模型流式复制到私有 `offline-vo
 `prepare_mnn_chinese_frontend.py` 使用既有 pypinyin0.55.0、官方BV2映射生成68,031字/词条；支持码点与字表同源。英文逐字母读中文近似名称，未知字局部略过，不承诺自然英文或所有人名正确。cppjieba与桌面Python jieba对未登录词的分词可能不同，不宣称任意文本逐项完全相同。
 
 原文仍按现有80码点上限及语义边界定位；模型调用另在字母/数字展开后按40字和ICU词边界限制工作区，末尾标点并回最后有声块，保留原停顿等级。该限制不移动原文锚点。设备测试和交付限制以[当前状态](../current-state.md)为准；桌面成本不能当手机温耗。
+
+### 连续供音优化边界（2026-11-13晚间）
+
+首个MNN包全链High，用户反馈段间等待；同条件连续2×复现了下一段晚532/682ms。受控试验中，全链Low使encoder输出非有限值，不能直接开启；仅decode（包括反向Flow和声码器）使用Low则在保持前面计算High时完成全部输入，三次热态同文等待/CPU中位均降低约48%，峰值RSS降低15%。两段8轮输出帧数相同，PCM有数值变化，不称无损。自然停顿、文本分段、两段预生成窗口及播放速度未为该对照改变。实际App连续验证及最终包身份由[当前状态](../current-state.md)和[本轮记录](../../app/build/outputs/ayato-continuous-20261113/README.md)维护；手机温耗和用户反馈现场仍需单独确认。
 
 ## 历史资源与契约：2026-11-10 Piper
 

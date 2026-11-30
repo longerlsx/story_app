@@ -1,5 +1,7 @@
 # 大脸猫阅读（Story App）项目背景、功能与实现概览
 
+**11月13日晚间连续供音优化已交付：** 用户反馈首个神里绫人包段间等待。补正式Service持续2×、700字20段跨两章验收，旧版两次晚生成532/682ms；新配置19次衔接全部提前生成，最大回调观察交接89ms。保留BERT/enc/duration High，仅decode使用独立持久Low运行时，每阶段仍两线程；同场景App合计生成46.279→25.416秒（约降低45%）、CPU90.354→49.358秒，PCM总时长几乎相同。全链Low出现非有限输出已弃用。构建/lint及4项真实设备回归通过；[新APK与对照证据](../app/build/outputs/ayato-continuous-20261113/README.md)。[BUG-072](knowledge/bugs/BUG-2026-072-mnn-decode-misses-supply-deadline.json)记录已复现的供给缺口，不能等同于手机现场或历史已缓存PCM交接异常全部解决。用户当前手机/倍速尚未取得，手机长听、温耗和听感待复测。
+
 **11月13日神里绫人安卓试用包已交付：** 当前唯一音色为神里绫人／SID7，现成蒸馏BERT与三个声学模块均通过MNN运行；旧Piper/sherpa/ORT不进入新包。旧音色设置自动回退且保留其他偏好，首次资源安装支持校验与中断恢复。450项JVM、构建和lint通过；ARM64 API34模拟器13次设备用例通过，覆盖真实输出、长短输入、2倍速复用PCM、合成中停止再启动、混合符号及未知字、单音色界面、跨章锁屏和通知暂停恢复。两段Android输入与原Python前端10组数组逐项一致。APK 289,415,471字节，与SSB1448包同签名；[下载与验证记录](../app/build/outputs/ayato-mnn-apk-20261113/README.md)维护摘要、音频和日志。**小米17 Pro长听、温耗及主观音质未验证，不能据此称此前手机崩溃已修复。** 资源固定信息见[离线声音依赖](knowledge/offline-voice-dependencies.md)，范围和审查见[实施记录](superpowers/plans/2026-11-13-ayato-mnn-apk.md)。下列日期记录保留各阶段当时状态。
 
 **11月13日神里绫人蒸馏BERT试听与成本：** 按用户要求替换为Voine现成约32MB中文BERT，保持SID7、声学MNN权重、两线程及High运行精度；原BERT基线未重跑。新同文热态等待3.471秒、CPU累计6.555秒、合成后RSS405.47MiB、含加载峰值690.50MiB，分别比原BERT／MNN减少15.5%、16.1%、76.2%、75.7%。原始音长由9.520降至9.067秒，耗时收益包含长度变化，听感未验收。新版本约97.6%的CPU落在时长展开／反向Flow／Decoder合组，不能算作单独声码器占比。新旧原速／1.5倍下载链接、特征适配和精度边界见[本轮记录](../app/build/outputs/ayato-distilled-cost-20261113/README.md)；未改App或验证Android温耗。

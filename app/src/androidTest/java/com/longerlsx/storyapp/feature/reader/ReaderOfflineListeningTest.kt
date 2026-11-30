@@ -75,6 +75,86 @@ class ReaderOfflineListeningTest {
     }
 
     @Test
+    fun continuousOfflineSupplyAtConfiguredRateKeepsSynthesisAheadAcrossChapters() {
+        val rate = InstrumentationRegistry.getArguments().getString("speechRate", "2").toFloat()
+        val settings = application.readerSettingsStore.load()
+        application.readerSettingsStore.save(settings.copy(ttsSettings = settings.ttsSettings.copy(speechRate = rate)))
+        val longSentences = listOf(
+            "他沿着河边的小路继续往前走，想起出门前家人反复叮嘱的话，又抬头看了看山间缓缓散开的薄雾，心里终于确定了今天要走的方向。",
+            "等到同行的人陆续赶到桥头，他们把地图铺在平整的石头上，认真核对沿途的村庄和岔路，决定先去远处那座安静的小镇寻找落脚的地方。",
+            "午后的风吹过树梢，年轻人把刚才听来的故事慢慢讲给大家听，老人一边整理肩上的行李一边点头，直到前方传来熟悉的招呼声才停下脚步。",
+        )
+        val texts = (1..2).map { chapter ->
+            chapterBody(chapter).lineSequence().take(3).joinToString("\n") + "\n他停住脚步。\n" + longSentences.joinToString("\n")
+        }
+        val book = seedBook("offline-continuous-supply", texts)
+        val begin = "continuousSupplyBegin=${SystemClock.elapsedRealtime()}"
+        ActivityScenario.launch<MainActivity>(mainIntent()).use {
+            Log.i(TAG, begin)
+            startFromReader(book)
+            awaitCondition("continuous real output begins", 60_000) {
+                controller.playbackState == ReaderTtsSessionState.PLAYING && audioManager.isMusicActive
+            }
+            assertEquals(rate, controller.runtimeState.value.speechRate)
+            awaitCondition("two chapters finish without pausing", 240_000) {
+                controller.playbackState == ReaderTtsSessionState.STOPPED_AT_BOOK_END && progress(book.id)?.completed == true
+            }
+            val end = "continuousSupplyEnd=${SystemClock.elapsedRealtime()}"
+            Log.i(TAG, end)
+            val run = offlineEventsSince(begin).also { assertTrue(it.contains(end)) }.substringBefore(end)
+            fun events(kind: String) = run.lineSequence().filter { it.contains(kind) }.map { line ->
+                Regex("(\\w+)=(\\S+)").findAll(line).associate { it.groupValues[1] to it.groupValues[2] }
+            }.toList()
+            fun location(event: Map<String, String>) = event.getValue("chapter").toInt() to event.getValue("offset").toInt()
+            fun time(event: Map<String, String>) = event.getValue("elapsedRealtime").toLong()
+            val starts = events("playStart ")
+            val ends = events("playEnd ")
+            val synthesisStarts = events("synthesisStart ")
+            val synthesisEnds = events("synthesisMs=")
+            assertEquals("The input contains twenty natural speech segments", 20, starts.size)
+            assertEquals(starts.size, ends.size)
+            assertEquals(starts.size, synthesisStarts.size)
+            assertEquals(starts.size, synthesisEnds.size)
+            assertEquals(starts.size, starts.map(::location).distinct().size)
+            assertEquals(setOf(0, 1), starts.map { location(it).first }.toSet())
+            assertEquals(1 to texts.last().length, requireNotNull(progress(book.id)).position())
+            val completed = starts.map { start ->
+                val finish = ends.single { it.getValue("utterance") == start.getValue("utterance") }
+                val synthesisStart = synthesisStarts.single { location(it) == location(start) }
+                val synthesisEnd = synthesisEnds.single { location(it) == location(start) }
+                assertEquals(location(start), location(finish))
+                assertTrue(time(synthesisStart) <= time(synthesisEnd) && time(synthesisEnd) <= time(start))
+                assertTrue(time(start) < time(finish))
+                Triple(start, finish, synthesisEnd)
+            }
+            val transitions = completed.zipWithNext().map { (previous, next) ->
+                val from = location(previous.first)
+                val to = location(next.first)
+                assertTrue(to.first > from.first || to.first == from.first && to.second > from.second)
+                val readyDelta = time(next.third) - time(previous.second)
+                val late = readyDelta.coerceAtLeast(0)
+                // Callback timestamps observe handoff; they are not an audio-silence measurement.
+                val handoff = time(next.first) - time(previous.second)
+                assertTrue("Playback intervals must stay in source order", handoff >= 0)
+                Log.i(TAG, "continuousSupplyTransition from=${from.first}:${from.second} to=${to.first}:${to.second} " +
+                    "kind=${if (readyDelta <= 0) "ready" else "late"} readyDeltaMs=$readyDelta synthesisLateMs=$late observedHandoffMs=$handoff")
+                Triple(readyDelta, late, handoff)
+            }
+            val maxLate = transitions.maxOf { it.second }
+            val maxHandoff = transitions.maxOf { it.third }
+            val readyHandoff = transitions.filter { it.first <= 0 }.maxOfOrNull { it.third } ?: 0L
+            val lateHandoff = transitions.filter { it.first > 0 }.maxOfOrNull { it.third } ?: 0L
+            Log.i(TAG, "continuousSupplyResult rate=$rate segments=${starts.size} transitions=${transitions.size} " +
+                "playbackSpanMs=${time(completed.last().second) - time(completed.first().first)} " +
+                "naturalAudioMs=${synthesisEnds.sumOf { it.getValue("audioMs").toLong() }} " +
+                "maxSynthesisLateMs=$maxLate maxObservedHandoffMs=$maxHandoff " +
+                "readyMaxObservedHandoffMs=$readyHandoff lateMaxObservedHandoffMs=$lateHandoff")
+            assertTrue("Continuous synthesis missed its playback deadline by $maxLate ms; limit=200 ms", maxLate <= 200)
+            assertEquals(null, controller.localErrorMessage)
+        }
+    }
+
+    @Test
     fun normalReaderPlaysAcrossChaptersAndScreenOffNotificationPauseResumeReturnsToListeningText() {
         // A normal 36-character unit followed by an 8-character chapter tail. The next
         // chapter must be prepared while the longer unit plays, not only during the tail.

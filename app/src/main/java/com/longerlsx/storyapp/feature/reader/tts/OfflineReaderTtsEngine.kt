@@ -89,7 +89,7 @@ class OfflineReaderTtsEngine(
                         frontend = ReaderTtsChineseFrontend(supported)
                         chineseFrontend = chinese
                         model = created
-                        Log.i(TAG, "model=ayato-guetlzy-mnn distilledBert=true threads=2 sid=7 sampleRate=$SAMPLE_RATE modelReadyMs=${SystemClock.elapsedRealtime() - startedAt}")
+                        Log.i(TAG, "model=ayato-guetlzy-mnn distilledBert=true threads=2 frontPrecision=High decodePrecision=Low sid=7 sampleRate=$SAMPLE_RATE modelReadyMs=${SystemClock.elapsedRealtime() - startedAt}")
                     }
                 }
             }

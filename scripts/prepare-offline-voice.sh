@@ -95,7 +95,7 @@ files=[{'name':p.relative_to(root).as_posix(),'size':p.stat().st_size,
         'sha256':digest(p)}
        for p in sorted(root.rglob('*')) if p.is_file() and p!=root/'manifest.json']
 (root/'manifest.json').write_text(json.dumps({'voice':'神里绫人','sid':7,'sampleRate':44100,
- 'runtime':'MNN 3.5 CPU 2 threads Precision_High','files':files},ensure_ascii=False,indent=2)+'\n')
+ 'runtime':'MNN 3.5 CPU 2 threads per inference; BERT/enc/duration High, decode Low','files':files},ensure_ascii=False,indent=2)+'\n')
 print(f'Ayato ready: {len(files)} assets, {sum(f["size"] for f in files)/1024**2:.1f} MiB')
 PY
 # Keep the previous complete assets available if preparation fails above.
