@@ -1,6 +1,6 @@
 # 大脸猫阅读（Story App）项目背景、功能与实现概览
 
-**11月24日已复现连续短问句后的供音中断。** 原神里绫人试用包在专用模拟器上以1.45×读《日化人生[科研]》第4章，两次都在同一处读完短问句后等长句合成，第二轮实际录音有3.59秒低电平。两段预取已满时，长句本有足够时间提前生成。已有可供修复前后对照的样本，小米15 Ultra的实际改善仍待验证。[短问句复测与证据](superpowers/plans/2026-11-13-ayato-continuous-playback.md#11月24日连续短问句接长句复测)
+**11月24日修复了已复现的短问句接长句断供。** 正式阅读器按后续倍速下已备音频的可播时长补充预取。《日化人生[科研]》第4章在模拟器以1.45×起读和复播，长句都在第二个问句结束前至少14.29秒备好。原包实录的3.589秒空白在两轮新版中为0.534和0.519秒，保留了原有约0.53秒的标点停顿。小米15 Ultra按日常方式试听待用户确认。[APK、同段前后录音及验证记录](../app/build/outputs/ayato-prefetch-20261124/README.md)
 
 **11月16日安全清理完成：** 按用户要求移除12个重复/过渡APK、旧版大BERT与原始PTH、未选用音色权重、旧Piper开发缓存和可重建中间产物；模型配置、来源/摘要、全部试听与故障录音/日志保留。保留7个原始产品APK：两版神里绫人、SSB1448、Piper56a17a6、10月16日体验包及温耗调查A/D。项目占用12.77→约5.69GiB；另清共享旧Gradle缓存/日志及两台模拟器默认启动快照约5.47GiB，持久数据盘与配置未改，SDK未删。当前语音资源离线准备、完整离线打包通过，随后清理验证生成的缓存；281个产品/脚本文件及7包摘要核对不变，无新产品APK。历史交付身份仍成立，但已删除的安装包链接已标清，旧模型复测需恢复对应权重。[删除清单与验证记录](../app/build/outputs/storage-cleanup-20261116/cleanup.json)保存具体路径和摘要；不改变下列手机停顿仍待现场定位的状态。
 
@@ -126,9 +126,9 @@
 | 暂停与停止听书 | 暂停保留会话和剩余定时，继续沿用原会话；停止取消生成与待播队列、清空本次计时、释放播放资源并收起通知，设置和已保存听书位置保留 | 停止后旧任务和焦点回调不能自行续播；新开须明确操作，从届时页顶正文开始并重置所选定时。焦点恢复、自动跨章与暂停继续不套用新开的页顶规则 |
 | 听书时翻页/滚动 | 普通浏览暂时停止跟随约10秒后追上；明确目录/章节按钮及手动分页跨章停止听书 | 自动跟读、通知定位和会话恢复跨章不会误当手动翻章而停止 |
 | 听书时长按正文 | 从按下处之后的可读位置重新开始，保留定时余额 | 与点击/滑动手势共存，需动态检查冲突 |
-| 后台听书 | Piper沿用前台媒体服务、通知/锁屏控制、音频焦点、耳机断开暂停和定时；自定义“停止”与标准停止、通知入口共用结束路径 | Piper受影响设备回归及C／1.45×模拟器15分钟熄屏跨章、定时停止通过；实际播放中结束进程后重开不擅播、保留已确认位置。主观听感与手机表现另验 |
-| 听书设置 | 顺序为定时→语速→音色→更多选项；不定时、15/30/60分钟直接可选，90/120分钟在“更多”中；仅显示已选中的“SSB1448”，音调置于更多选项 | SSB1448为唯一默认音色，旧C/F、其他旧值、空值及未知音色在内存中归一到它；读取不改写其他数据。设置自动保存，当前单元保留参数，下一单元使用新语速／音调；重复点击唯一音色不追加更新或启动播放。界面未增加试听按钮 |
-| 调整语速 | 可选0.85×、1×、1.3×、1.45×、2×，标签对应实际数值；旧1.15设置读取为1× | Piper固定自然1×合成，由AudioTrack应用播放速度和独立音调；当前单元保留开始时参数，自然音频不因换播放速度失效。两线程是当前配置，Piper正式2×控制及缓存复用回归已通过；1.45×模拟器长听结果不外推持续2×或手机表现 |
+| 后台听书 | 听书沿用前台媒体服务、通知/锁屏控制、音频焦点、耳机断开暂停和定时；自定义“停止”与标准停止、通知入口共用结束路径 | Piper受影响设备回归及C／1.45×模拟器15分钟熄屏跨章、定时停止通过；实际播放中结束进程后重开不擅播、保留已确认位置。主观听感与手机表现另验 |
+| 听书设置 | 顺序为定时→语速→音色→更多选项；不定时、15/30/60分钟直接可选，90/120分钟在“更多”中；仅显示已选中的“神里绫人”，音调置于更多选项 | 神里绫人（SID7）为唯一默认音色，旧值、空值及未知音色在内存中归一到它；读取不改写其他数据。设置自动保存，当前单元保留参数，下一单元使用新语速／音调；重复点击唯一音色不追加更新或启动播放。界面未增加试听按钮 |
+| 调整语速 | 可选0.85×、1×、1.3×、1.45×、2×，标签对应实际数值；旧1.15设置读取为1× | MNN按自然1×合成，由AudioTrack应用播放速度和独立音调；当前单元保留开始时参数，自然音频不因换播放速度失效。两线程是当前配置，Piper正式2×控制及缓存复用回归已通过；1.45×模拟器长听结果不外推持续2×或手机表现 |
 | 返回 | 系统返回先关闭目录、阅读设置或听书面板，否则保存后回书架；顶栏返回直接保存后回书架 | 两个退出入口共用保存路径，后台停止也保存确认位置 |
 | 在线书源 | 书架已收起未开放的在线书源入口；旧说明页代码仍保留 | 未接入书源系统，不扩展本轮范围 |
 
@@ -152,14 +152,14 @@ flowchart TD
     H --> I[进度保存与恢复]
     F --> J[朗读控制器 + 前台服务]
     J --> K[正式分段 + 中文读法规范化与覆盖检查]
-    K --> M[Piper SSB1448自然合成 → AudioTrack倍速播放]
+    K --> M[MNN 神里绫人自然合成 → AudioTrack倍速播放]
     J --> L[独立听书进度]
     J --> F
 ```
 
 主要入口：
 
-- [StoryApplication.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/StoryApplication.kt)：共享后台初始化、进度写入协调、朗读控制器与音色目录预载；展示SSB1448目录不加载声学模型。
+- [StoryApplication.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/StoryApplication.kt)：共享后台初始化、进度写入协调、朗读控制器与音色目录预载；展示神里绫人目录不加载声学模型。
 - [StoryApp.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/app/StoryApp.kt)：三个页面、初始化状态、共同导入入口及错误反馈、跨书时停止听书。
 - [ImportCoordinator.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/data/book/ImportCoordinator.kt)：共同导入流程。
 - [ChapterParser.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/data/book/ChapterParser.kt)：章节解析流水线。
@@ -171,9 +171,9 @@ flowchart TD
 - [ReaderPageTextLayout.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/ReaderPageTextLayout.kt)、[ReaderPagePagination.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/ReaderPagePagination.kt)：真实行测量及段落轻量指标复用；仍对页首尾截断片段测量、按行回退并核对页底。
 - [ReaderSettingsStore.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/data/reader/ReaderSettingsStore.kt)：设置校验、内存快照和后台原子保存。
 - [ReaderControls.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/ReaderControls.kt)维护覆盖式控制、听书入口与紧凑条；[ReaderSettingsSheet.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/ReaderSettingsSheet.kt)只承载阅读设置，[ReaderTtsSettingsSheet.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/ReaderTtsSettingsSheet.kt)承载独立听书面板；[ReaderTtsSpeechRates.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/core/model/ReaderTtsSpeechRates.kt)统一语速选项、标签及旧值迁移。
-- [ReaderTtsService.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsService.kt)：有限章节队列、媒体会话、定时、音频焦点与恢复；[OfflineReaderTtsEngine.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/OfflineReaderTtsEngine.kt)负责共享Piper模型初始化、按SID自然语速合成与AudioTrack播放；[ListeningProgressStore.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/data/reader/ListeningProgressStore.kt)独立保存听书检查点。当前后端不并存ZipVoice或Kokoro备用。
-- [ReaderBundledVoices.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/core/model/ReaderBundledVoices.kt)：统一SSB1448标识、显示名、SID及旧C/F等值回落；设置、面板与引擎共用该目录。
-- [ReaderTtsSegmenter.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsSegmenter.kt)与[ReaderTtsLexicalTokens.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsLexicalTokens.kt)：分段、数字／型号语境和原文范围；[ReaderTtsChineseNumberNormalizer.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseNumberNormalizer.kt)按语境展开数字，[ReaderTtsChineseFrontend.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseFrontend.kt)解释符号、保留停顿并局部降级未知内容；[ReaderTtsAudioPreparation.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsAudioPreparation.kt)管理最多两段预取及含读法提示的缓存身份。
+- [ReaderTtsService.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsService.kt)：有限章节队列、媒体会话、定时、音频焦点与恢复；[OfflineReaderTtsEngine.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/OfflineReaderTtsEngine.kt)负责MNN模型初始化、按SID自然语速合成与AudioTrack播放；[ListeningProgressStore.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/data/reader/ListeningProgressStore.kt)独立保存听书检查点。当前后端不并存ZipVoice或Kokoro备用。
+- [ReaderBundledVoices.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/core/model/ReaderBundledVoices.kt)：统一神里绫人标识、显示名、SID及旧值回落；设置、面板与引擎共用该目录。
+- [ReaderTtsSegmenter.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsSegmenter.kt)与[ReaderTtsLexicalTokens.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsLexicalTokens.kt)：分段、数字／型号语境和原文范围；[ReaderTtsChineseNumberNormalizer.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseNumberNormalizer.kt)按语境展开数字，[ReaderTtsChineseFrontend.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsChineseFrontend.kt)解释符号、保留停顿并局部降级未知内容；[ReaderTtsAudioPreparation.kt](/Users/longshengxi/proj/story_app/app/src/main/java/com/longerlsx/storyapp/feature/reader/tts/ReaderTtsAudioPreparation.kt)按实际倍速下的可播秒数调度预取，复用含读法提示的原速PCM。
 
 值得保留的基础是：两种阅读模式共用“章节 + 字符位置”，不把易变的页码当真实进度；原始 TXT 留在应用私有目录；朗读控制器不依附单个页面；章节切片保存准确的正文范围。
 
@@ -205,9 +205,9 @@ flowchart TD
 
 正文在分页和滚动两种模式中统一采用自然段首行两字宽缩进；原文已有的段首空白只在显示时规范化，同一段跨页续行不再次缩进，章节标题不缩进。缩进参与实际行测量和页底核对，不向TXT插入TAB或空格，也不改变阅读／听书保存的原文偏移。
 
-启动只恢复索引、目录、源文件登记、设置和进度，不读取整架正文。正文首次访问按书读取，最多缓存两本，同书并发访问共用一次加载，文件 IO 不占用仓库全局锁。分页只准备当前章节窗口；滚动模式仍为当前书准备章节正文。听书只保留当前章和最多下一章的短句队列，当前播放期间串行准备最多后两短句音频，不提前生成全书。
+启动只恢复索引、目录、源文件登记、设置和进度，不读取整架正文。正文首次访问按书读取，最多缓存两本，同书并发访问共用一次加载，文件 IO 不占用仓库全局锁。分页只准备当前章节窗口；滚动模式仍为当前书准备章节正文。听书只保留当前章和最多下一章的短句队列，当前段开始播放后串行准备后续音频。按后续倍速折算已就绪PCM，以12秒为目标，最多8个后继有声段，8 MiB为启动下一次推理前的软上限。单段可完整越线，领取队首后立即按余量判断是否续算。
 
-听书新开会话时，若首段实际播放不足2秒且下一段字数超过两倍，会先准备好下一段再发声，避免极短开头播完就等待长段生成；普通首段不增加等待。Piper仍保留这一启动阈值；10月24日已改为查找真正可发声的后继，纯符号不参与时长或占据两段预取窗口。暂停／停止可取消准备。10月16日ZipVoice的5字→40字正式冷启动衔接空档曾从约2.85秒降到0.315秒，代价是首次发声前增加下一段准备时间；这是旧引擎窗口，不代表Piper首声或连续性结果，见 [BUG-2026-063](knowledge/bugs/BUG-2026-063-short-initial-speech-starves-next-segment.json)。
+听书新开会话时，若首段实际播放不足2秒且下一段字数超过两倍，会先准备好下一段再发声，避免极短开头播完就等待长段生成；普通首段不增加等待。当前引擎保留这一启动阈值；预取查找真正可发声的后继，纯符号不计入时长或有声段数。暂停／停止可取消准备。10月16日ZipVoice的5字→40字正式冷启动衔接空档曾从约2.85秒降到0.315秒，代价是首次发声前增加下一段准备时间；这是旧引擎窗口，不代表Piper首声或连续性结果，见 [BUG-2026-063](knowledge/bugs/BUG-2026-063-short-initial-speech-starves-next-segment.json)。
 
 导入与重载继续使用原 TXT 和既有章节偏移，不自动重切旧书。目录读取兼容标题内的 TAB，并检查章节数量、序号和范围；坏书单独报告。hydrate 只恢复内存，不重写磁盘。目录、设置和进度通过临时文件原子替换，新导入最后提交元数据，失败不会留下可打开的半本书。
 
@@ -225,7 +225,7 @@ flowchart TD
 
 用户进一步明确这是个人自用App，功能和使用体验优先，普通实现取舍由代理自主决定，不把未来公开分发的许可流程或无关要求设成当前卡点。来源和版本保留必要记录。
 
-**当前离线TTS实现（11月10日）：** 沿用sherpa-onnx 1.13.8，单一Piper AISHELL-3模型、一个实例、CPU两线程，只开放SSB1448／SID127，默认及持久化标识为`piper:aishell3:ssb1448`。运行时不使用参考录音或训练新音色，底层权重仍含174说话人。旧C/F、雷军、系统、Kokoro、空值及无效标识统一回落到SSB1448；新标识随设置保存，读取旧值只在内存中解析，不清书籍、位置或其他设置。资源来源、许可、固定摘要和准备入口统一由[离线声音依赖](knowledge/offline-voice-dependencies.md)维护，不在本页复制摘要。
+**以下为11月10日Piper历史实现。当前MNN版本见页首和「当前数据与模块边界」。** 当时沿用sherpa-onnx 1.13.8，单一Piper AISHELL-3模型、一个实例、CPU两线程，只开放SSB1448／SID127，默认及持久化标识为`piper:aishell3:ssb1448`。运行时不使用参考录音或训练新音色，底层权重仍含174说话人。旧C/F、雷军、系统、Kokoro、空值及无效标识统一回落到SSB1448；新标识随设置保存，读取旧值只在内存中解析，不清书籍、位置或其他设置。资源来源、许可、固定摘要和准备入口统一由[离线声音依赖](knowledge/offline-voice-dependencies.md)维护，不在本页复制摘要。
 
 **中文与分段：** 使用完整静态中文词典，不加载G2PW神经网络。数字、日期、号码与型号先识别语境，正式分段采用Android ICU词边界及字符组合边界，目标40、正常上限80原文码点，优先保留80内完整自然句；过长依次选标点、词边界及完整字符组合。数字型号保护及内部起读提示保留，不回读整词开头。英文统一小写、逐字母读名称；已知符号可靠转写，其余未覆盖内容局部略过并保留分隔，例如`按#键`读“按井号键”。明确标题/整行装饰按原文行语境处理，中途恢复不重新误判为标题。原文、回调映射与持久化仍用UTF-16偏移，不改TXT或存储格式。
 

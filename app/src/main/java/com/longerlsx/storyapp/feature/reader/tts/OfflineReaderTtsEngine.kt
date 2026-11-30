@@ -51,7 +51,13 @@ class OfflineReaderTtsEngine(
     private var focusPauseStartedAt: Long? = null
     private var totalFocusPauseMillis = 0L
     private var resumeCheckpoint: ResumeCheckpoint? = null
-    private val preparation = ReaderTtsAudioPreparation(scope, isSilent = { !hasSpeech(it) }, generate = ::generateAudio)
+    private val preparation = ReaderTtsAudioPreparation(
+        scope, isSilent = { !hasSpeech(it) },
+        onBufferChanged = { readyBytes, largestSegmentBytes ->
+            Log.i(TAG, "prefetch readyBytes=$readyBytes largestReadySegmentBytes=$largestSegmentBytes")
+        },
+        generate = ::generateAudio,
+    )
 
     override suspend fun initialize(): Result<List<ReaderTtsVoiceOption>> {
         return try {
@@ -107,14 +113,14 @@ class OfflineReaderTtsEngine(
     }
 
     override fun prepareNext(segment: ReaderTtsSegment) {
-        if (!closed && model != null) preparation.prepareNext(segment, settings.copy(speechRate = 1f))
+        if (!closed && model != null) preparation.prepareNext(segment, settings)
     }
 
     override fun hasSpeech(segment: ReaderTtsSegment): Boolean =
         frontend?.prepare(segment) != ReaderTtsPreparedText.NoSpeech
 
-    override fun prepareUpcoming(segments: List<ReaderTtsSegment>) {
-        if (!closed && model != null) preparation.prepareUpcoming(segments, settings.copy(speechRate = 1f))
+    override fun prepareUpcoming(segments: List<ReaderTtsSegment>, retainMatchingTail: Boolean) {
+        if (!closed && model != null) preparation.prepareUpcoming(segments, settings, retainMatchingTail)
     }
 
     override fun speak(utteranceId: String, segment: ReaderTtsSegment): Boolean =
@@ -147,7 +153,7 @@ class OfflineReaderTtsEngine(
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val generated = preparation.takeForPlayback(
-                    segment, selected.copy(speechRate = 1f), selected.speechRate, initialNextSegment,
+                    segment, selected, selected.speechRate, initialNextSegment,
                 )
                 ensureCurrent(generation)
                 when (generated) {

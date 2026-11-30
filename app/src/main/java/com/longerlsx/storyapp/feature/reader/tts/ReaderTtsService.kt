@@ -326,26 +326,23 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         val selectedEngine = engine ?: return
         val request = activeStartRequest ?: return
         val chapter = activeQueue.lastOrNull()?.segment?.chapterIndex ?: return
-        val remaining = activeQueue.drop(activeQueueIndex + 1)
+        val remaining = activeQueue.subList(activeQueueIndex + 1, activeQueue.size)
+        val limit = ReaderTtsAudioPreparation.MAX_FUTURE_SEGMENTS
         val pending = prepareNextChapter(request.bookId, chapter)
         serviceScope.launch {
             try {
-                val upcoming = firstSpeechSegments(remaining, selectedEngine, limit = 2)
+                val upcoming = firstSpeechSegments(remaining, selectedEngine, limit)
                 if (!isCurrent(token) || activeUtteranceId != utteranceId || engine !== selectedEngine) return@launch
-                if (upcoming.size == 2) {
-                    selectedEngine.prepareUpcoming(upcoming)
-                    return@launch
+                if (upcoming.isNotEmpty()) {
+                    // Start this chapter's known prefix while the next chapter is loading.
+                    selectedEngine.prepareUpcoming(upcoming, retainMatchingTail = upcoming.size < limit)
                 }
-                // Start the known successor now without evicting a matching
-                // cached window or waiting on next-chapter I/O.
-                upcoming.singleOrNull()?.let(selectedEngine::prepareNext)
-                // Silent source units do not spend the bounded PCM slots. The
-                // lookahead still ends at the one prepared next chapter.
+                if (upcoming.size == limit) return@launch
                 val next = try {
-                    firstSpeechSegments(pending.await().segments, selectedEngine, 2 - upcoming.size)
+                    firstSpeechSegments(pending.await().segments, selectedEngine, limit - upcoming.size)
                 } catch (_: Exception) {
                     coroutineContext.ensureActive()
-                    emptyList()
+                    return@launch
                 }
                 if (isCurrent(token) && activeUtteranceId == utteranceId && engine === selectedEngine) {
                     selectedEngine.prepareUpcoming(upcoming + next)
@@ -726,14 +723,13 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
 
     private fun applyRuntimeSettings(settings: ReaderTtsSettings) {
         val changedTimer = activeSettings.timerPreset != settings.timerPreset
-        val changedSynthesis = activeSettings.voiceName != settings.voiceName ||
+        val changedPreparation = activeSettings.voiceName != settings.voiceName ||
             activeSettings.speechRate != settings.speechRate
         activeSettings = settings
         if (!controller.runtimeState.value.isVoicePreviewing) {
             engine?.applySettings(settings)
-            if (changedSynthesis) {
-                // The current taken/playing sentence keeps its original speed. Refill
-                // only the next two units, including the next chapter, at the new speed.
+            if (changedPreparation && activeUtteranceStarted) {
+                // The current sentence keeps its speed. Measure future PCM at the new rate.
                 activeUtteranceId?.let { prepareUpcomingAudio(playbackToken, it) }
             }
         }

@@ -14,6 +14,7 @@
 | 导入/标题/章节切分 | 当前状态中的解析说明 → `ImportCoordinator` / `ChapterParser` 及其测试 |
 | 翻页/滚动/目录/设置 | 当前状态中的交互表 → `ReaderScreen` 及对应组件、定位和分页逻辑 |
 | 听书/音色 | 当前状态中的离线听书 → `ReaderTtsService` / `OfflineReaderTtsEngine`；资源准备见[离线声音依赖](knowledge/offline-voice-dependencies.md) |
+| 复测连续短问句后的停顿 | [《日化人生[科研]》第4章原包复现、预取修复与录音对照](superpowers/plans/2026-11-13-ayato-continuous-playback.md#11月24日连续短问句接长句复测) |
 | 接续10月24日符号与停顿优化 | [正式计划与执行记录](superpowers/plans/2026-10-24-listening-symbols-and-pauses.md)：未知内容局部降级、ICU自然分段、语义PCM停顿、连续音轨与异步保存；最终状态由[当前概览](current-state.md)汇总 |
 | 接续Piper替换ZipVoice | [10月22日已批准实施计划](superpowers/plans/2026-10-22-piper-listening-replacement.md)：完整中文与分段协同、C/F双声、资源清理及回退、模拟器候选与真机后补；[讨论稿](superpowers/specs/2026-10-22-piper-listening-replacement.md)保留来源与取舍 |
 | 继续研究离线朗读、低计算及发热替代路线 | [10月21日离线TTS调查](superpowers/specs/2026-10-21-offline-tts-landscape.md)：中文模型、真实阅读器实现、移动端运行时与NPU、行业离线SDK；这是可行性报告，不是已经选定或验收的替代引擎 |

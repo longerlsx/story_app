@@ -1,0 +1,22 @@
+{
+  "id": "BUG-2026-073",
+  "title": "Two short questions occupy the entire prefetch window and delay a long answer",
+  "status": "resolved on the reproduced emulator excerpt",
+  "symptom": "At 1.45x the original Ayato APK repeatedly ran out of prepared audio after two short questions in chapter 4 of 日化人生[科研]. The recorded replay contained 3.589 seconds of quiet at this boundary.",
+  "root_cause": "Two future slots were filled by short questions whose combined natural PCM lasted 2.48 seconds. No more synthesis began until the first question started playing, even though the two baseline runs had 8.2 and 9.1 seconds of idle generation time available. The following 65-character segment took longer to generate than the questions took to play.",
+  "fix": [
+    "Offer the ordered audible successors from the current and adjacent chapter. Start serial preparation on the known local prefix while the adjacent chapter loads.",
+    "Refill when future ready PCM covers less than 12 seconds at the selected playback rate. Keep up to eight audible candidates, and check the 8 MiB soft byte limit before starting the next one. Keep an admitted segment even if its completed PCM crosses the limit.",
+    "Reuse natural-rate PCM when the playback rate changes. A 13-second ready segment is sufficient at 1x. At 1.45x it lasts 8.97 seconds and immediately triggers preparation of its successor."
+  ],
+  "evidence": [
+    "On the original APK the target segment finished synthesis 5148 ms and 3078 ms late in the two original runs, and 706 ms late on a fresh paired cold-start run.",
+    "On the two candidate runs the same long segment completed 14801 ms and 14297 ms before the second question finished. The recorded pauses were 534 ms and 519 ms, with 530 ms of intrinsic punctuation and speech-edge quiet. The nine segments retained their PCM frame counts and source positions.",
+    "The APK, recordings, logs and timing tables are in app/build/outputs/ayato-prefetch-20261124/README.md."
+  ],
+  "impact": "The result applies to the reproduced 1.45x reader workflow on ARM64 API 34. Listening on Xiaomi 15 Ultra remains pending. BUG-2026-072 covers the earlier decoder throughput issue.",
+  "tags": ["android", "tts", "prefetch", "playback-rate", "supply-gap", "resolved"],
+  "confidence": 0.99,
+  "created_at": "2026-11-24",
+  "updated_at": "2026-11-24"
+}

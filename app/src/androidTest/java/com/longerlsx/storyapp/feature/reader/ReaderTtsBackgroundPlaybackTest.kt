@@ -96,17 +96,18 @@ class ReaderTtsBackgroundPlaybackTest {
     }
 
     @Test
-    fun silentSourceUnitsDoNotReplaceTheTwoAudiblePrefetchSlots() {
+    fun audiblePrefetchCandidatesSkipSilentUnitsAndExtendAcrossChapters() {
         val book = seedBook("silent-prefetch", "空段预取", listOf(
-            "第1章" to "开头。\nΩ。\nΩ。\n后续正文。", "第2章" to "邻章正文。",
+            "第1章" to "开头。\nΩ。\nΩ。\n后续正文。\n再一句。", "第2章" to "邻章正文。",
         ))
         ActivityScenario.launch<MainActivity>(mainIntent()).use {
             startPlaybackFor(book.id, book.title, 0, 0, "第1章")
             val engine = engineHarness.awaitSpokenSegment(0, 0)
             waitForPlaybackState(ReaderTtsSessionState.PLAYING)
 
-            engine.awaitPreparedWindow(1f, listOf(0 to 10, 1 to 0))
-            assertEquals("已知后句应先准备，不等邻章组成完整窗口", listOf(0 to 10), engine.firstPreparedLocations)
+            val local = listOf(0 to 10, 0 to 16)
+            engine.awaitPreparedWindow(1f, local + (1 to 0))
+            assertEquals("已知后句应先准备，不等邻章组成完整窗口", local, engine.firstPreparedLocations)
             assertEquals("预取不能消费原文", 0,
                 runBlocking { application.listeningProgressStore.load(book.id) }?.charOffset)
             assertEquals(1, engine.speakCount)
@@ -1089,7 +1090,7 @@ private class ControlledReaderTtsEngine(
 
     override fun prepareNext(segment: ReaderTtsSegment) = prepareUpcoming(listOf(segment))
 
-    override fun prepareUpcoming(segments: List<ReaderTtsSegment>) {
+    override fun prepareUpcoming(segments: List<ReaderTtsSegment>, retainMatchingTail: Boolean) {
         val locations = segments.map { it.chapterIndex to it.startCharOffset }
         if (firstPreparedLocations == null) firstPreparedLocations = locations
         preparedWindow = settings to locations

@@ -132,6 +132,7 @@ This is mandatory for both:
 | BUG-2026-070 | Piper narration may suppress punctuation pauses while splitting continuous Chinese words | resolved | `tts`, `piper`, `prosody`, `segmentation` | [BUG-2026-070-piper-punctuation-and-word-boundaries.json](BUG-2026-070-piper-punctuation-and-word-boundaries.json) |
 | BUG-2026-071 | Completed speech PCM remains retained through chained prefetch tasks | resolved | `tts`, `prefetch`, `memory-retention`, `background` | [BUG-2026-071-tts-prefetch-retains-consumed-pcm.json](BUG-2026-071-tts-prefetch-retains-consumed-pcm.json) |
 | BUG-2026-072 | MNN High decoder misses supply deadlines at short-to-long boundaries | resolved (reproduced emulator deficit only); Xiaomi 15 Ultra gap investigating | `tts`, `mnn`, `supply-gap`, `fp16` | [BUG-2026-072-mnn-decode-misses-supply-deadline.json](BUG-2026-072-mnn-decode-misses-supply-deadline.json) |
+| BUG-2026-073 | Two short questions occupy the prefetch window and delay a long answer at 1.45× | resolved on reproduced emulator excerpt, Xiaomi 15 Ultra listening pending | `tts`, `prefetch`, `playback-rate` | [BUG-2026-073-tts-short-dialogue-prefetch-window.json](BUG-2026-073-tts-short-dialogue-prefetch-window.json) |
 
 ## Retrieval Hints For Future Threads
 

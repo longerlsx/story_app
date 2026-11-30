@@ -25,8 +25,8 @@ interface ReaderTtsEngine {
     /** Ensure this head is ready without discarding an already matching prepared tail. Never plays. */
     fun prepareNext(segment: ReaderTtsSegment) = Unit
 
-    /** Prepare up to two future units without playing; older engines retain one-unit behavior. */
-    fun prepareUpcoming(segments: List<ReaderTtsSegment>) {
+    /** Supply ordered candidates. A partial chapter update can keep a matching prepared tail. */
+    fun prepareUpcoming(segments: List<ReaderTtsSegment>, retainMatchingTail: Boolean = false) {
         segments.firstOrNull()?.let(::prepareNext)
     }
 

@@ -9,6 +9,9 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal sealed interface ReaderPreparedAudio
 internal data class ReaderSpeechAudio(val samples: FloatArray, val sampleRate: Int) : ReaderPreparedAudio
@@ -18,68 +21,91 @@ internal data object ReaderSkippedAudio : ReaderPreparedAudio
 internal class ReaderTtsAudioPreparation(
     private val scope: CoroutineScope,
     private val isSilent: (ReaderTtsSegment) -> Boolean = { false },
+    private val onBufferChanged: (readyBytes: Long, largestReadySegmentBytes: Long) -> Unit = { _, _ -> },
     private val generate: suspend (ReaderTtsSegment, ReaderTtsSettings) -> ReaderPreparedAudio,
 ) {
     private val lock = Any()
+    private val synthesisMutex = Mutex()
     private var pending = emptyList<PendingAudio>()
+    private var generating: PendingAudio? = null
+    private var playbackRate = 1f
 
-    fun prepareUpcoming(segments: List<ReaderTtsSegment>, settings: ReaderTtsSettings) {
-        prepareWindow(segments, settings, retainMatchingTail = false)
-    }
-
-    private fun prepareWindow(
+    fun prepareUpcoming(
         segments: List<ReaderTtsSegment>,
         settings: ReaderTtsSettings,
-        retainMatchingTail: Boolean,
+        retainMatchingTail: Boolean = false,
     ) {
-        val requested = segments.asSequence().filterNot(isSilent).take(2).toList()
+        val requested = segments.asSequence().filterNot(isSilent).take(MAX_FUTURE_SEGMENTS).toList()
         val keys = requested.map { synthesisKey(it, settings) }
-        val (replaced, added) = synchronized(lock) {
-            // A known head may arrive before next-chapter IO. Do not discard a
-            // matching ready tail merely because that partial update knows less.
-            if (retainMatchingTail && keys.size == 1 && pending.firstOrNull()?.key == keys[0]) return
+        val replaced = synchronized(lock) {
+            playbackRate = settings.speechRate.coerceIn(0.5f, 2f)
             var retained = 0
             while (retained < pending.size && retained < keys.size && pending[retained].key == keys[retained]) {
                 retained++
             }
-            val next = pending.take(retained).toMutableList()
-            val replaced = pending.drop(retained)
-            for (index in retained until requested.size) {
-                val segment = requested[index]
-                // A successor needs only completion, never its predecessor's PCM.
-                // LAZY retains its coroutine captures even after completion, so
-                // linking audio Deferreds here would keep every consumed buffer.
-                val preceding = next.lastOrNull()?.finished
-                val finished = CompletableDeferred<Unit>()
-                // LAZY prevents even an immediate dispatcher from generating under the lock.
-                val audio = scope.async(start = CoroutineStart.LAZY) {
-                    // Finish the first unit before generating the second, without waiting for playback.
-                    preceding?.await()
-                    currentCoroutineContext().ensureActive()
-                    try {
-                        Result.success(generate(segment, settings))
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Exception) {
-                        // Preparing a later sentence must not fail the currently playing one.
-                        Result.failure(failure)
-                    }
+            if (retainMatchingTail && retained == keys.size) {
+                emptyList()
+            } else {
+                val obsolete = pending.drop(retained)
+                pending = pending.take(retained) + (retained until requested.size).map { index ->
+                    PendingAudio(keys[index], requested[index], settings)
                 }
-                // Also release the sequencing gate on failure or cancellation
-                // before a LAZY body starts. The signal has no audio/job parent.
-                audio.invokeOnCompletion { finished.complete(Unit) }
-                next += PendingAudio(keys[index], audio, finished)
+                obsolete
             }
-            pending = next
-            replaced to next.drop(retained)
         }
-        replaced.forEach { it.audio.cancel() }
-        added.forEach { it.audio.start() }
+        replaced.forEach { it.discard() }
+        refill()
+    }
+
+    private fun refill() {
+        val (entry, work) = synchronized(lock) {
+            if (generating != null || !scope.isActive || pending.any { it.failed }) return
+            // The last completed segment may cross either threshold. Keep it intact and
+            // admit no further work until consumption or a rate change creates a deficit.
+            if (pending.sumOf { it.naturalSeconds } >= TARGET_PLAYABLE_SECONDS * playbackRate ||
+                pending.sumOf { it.bytes } >= SOFT_READY_BYTES) return
+            val entry = pending.firstOrNull { it.audio == null } ?: return
+            val work = scope.async(start = CoroutineStart.LAZY) { prepare(entry) }
+            entry.audio = work
+            generating = entry
+            entry to work
+        }
+        // No later entry captures this Deferred or its PCM. A taken in-flight entry
+        // retains generation ownership, even if its old window is replaced or cleared.
+        work.invokeOnCompletion {
+            synchronized(lock) { generating = null }
+            entry.finished.complete(Unit)
+            refill()
+        }
+        work.start()
+    }
+
+    private suspend fun prepare(entry: PendingAudio): Result<ReaderPreparedAudio> {
+        val audio = try {
+            synthesize(entry.segment, entry.settings)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // Report the failure only to this segment's consumer. Later PCM would
+            // not extend the contiguous reserve while this failure is pending.
+            synchronized(lock) { entry.failed = true }
+            return Result.failure(failure)
+        }
+        if (audio is ReaderSpeechAudio) {
+            val snapshot = synchronized(lock) {
+                if (entry !in pending) return Result.success(audio)
+                entry.naturalSeconds = audio.samples.size.toDouble() / audio.sampleRate
+                entry.bytes = audio.samples.size.toLong() * Float.SIZE_BYTES
+                pending.sumOf { it.bytes } to pending.maxOf { it.bytes }
+            }
+            onBufferChanged(snapshot.first, snapshot.second)
+        }
+        return Result.success(audio)
     }
 
     fun prepareNext(segment: ReaderTtsSegment, settings: ReaderTtsSettings) {
         if (isSilent(segment)) return
-        prepareWindow(listOf(segment), settings, retainMatchingTail = true)
+        prepareUpcoming(listOf(segment), settings, retainMatchingTail = true)
     }
 
     suspend fun takeForPlayback(
@@ -100,11 +126,11 @@ internal class ReaderTtsAudioPreparation(
             ) {
                 val key = synthesisKey(next, settings)
                 fun matching() = synchronized(lock) { pending.firstOrNull()?.takeIf { it.key == key } }
-                // Preserve an already matching two-unit window, including its second unit.
+                // Preserve any already matching successors while waiting for this head.
                 if (matching() == null) prepareNext(next, settings)
                 // Joining does not consume the PCM or report a future synthesis failure early.
                 // stop() invalidates/cancels the consumer before clearing preparation.
-                matching()?.audio?.join()
+                matching()?.finished?.join()
                 currentCoroutineContext().ensureActive()
             }
         }
@@ -126,24 +152,27 @@ internal class ReaderTtsAudioPreparation(
                 null to obsolete
             }
         }
-        obsolete.forEach { it.audio.cancel() }
-        if (prepared == null) {
-            // Current-sentence generation belongs to the caller and inherits its cancellation.
-            return generate(segment, settings)
-        }
+        obsolete.forEach { it.discard() }
+        val work = prepared?.audio
         return try {
-            prepared.audio.await().getOrThrow()
+            work?.await()?.getOrThrow() ?: synthesize(segment, settings)
         } catch (cancelled: CancellationException) {
             // Ownership passed to this consumer; clear() must not cancel audio already taken.
-            prepared.audio.cancel()
+            work?.cancel()
             throw cancelled
+        } finally {
+            if (work == null) prepared?.finished?.complete(Unit)
+            refill()
         }
     }
 
     fun clear() {
         val previous = synchronized(lock) { pending.also { pending = emptyList() } }
-        previous.forEach { it.audio.cancel() }
+        previous.forEach { it.discard() }
     }
+
+    private suspend fun synthesize(segment: ReaderTtsSegment, settings: ReaderTtsSettings): ReaderPreparedAudio =
+        synthesisMutex.withLock { generate(segment, settings.copy(speechRate = 1f)) }
 
     private fun synthesisKey(segment: ReaderTtsSegment, settings: ReaderTtsSettings) = SynthesisKey(
         spokenText = segment.spokenText,
@@ -151,7 +180,6 @@ internal class ReaderTtsAudioPreparation(
         endBoundary = segment.endBoundary,
         decorationAlreadyClassified = segment.decorationAlreadyClassified,
         voiceName = settings.voiceName,
-        speechRate = settings.speechRate,
     )
 
     private data class SynthesisKey(
@@ -160,11 +188,28 @@ internal class ReaderTtsAudioPreparation(
         val endBoundary: ReaderTtsEndBoundary,
         val decorationAlreadyClassified: Boolean,
         val voiceName: String?,
-        val speechRate: Float,
     )
-    private data class PendingAudio(
+
+    private class PendingAudio(
         val key: SynthesisKey,
-        val audio: Deferred<Result<ReaderPreparedAudio>>,
-        val finished: CompletableDeferred<Unit>,
-    )
+        val segment: ReaderTtsSegment,
+        val settings: ReaderTtsSettings,
+    ) {
+        var audio: Deferred<Result<ReaderPreparedAudio>>? = null
+        val finished = CompletableDeferred<Unit>()
+        var bytes = 0L
+        var naturalSeconds = 0.0
+        var failed = false
+
+        fun discard() {
+            audio?.cancel()
+            finished.complete(Unit)
+        }
+    }
+
+    companion object {
+        const val MAX_FUTURE_SEGMENTS = 8
+        private const val TARGET_PLAYABLE_SECONDS = 12.0
+        private const val SOFT_READY_BYTES = 8L * 1024 * 1024
+    }
 }
