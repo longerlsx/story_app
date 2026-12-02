@@ -2,6 +2,7 @@
   "id": "BUG-2026-066",
   "title": "Intermittent audio handoff delay despite ready successor PCM",
   "status": "investigating",
+  "current_observation": "On API 34 the 12-01 sample had 161 ms excess silence across a skipped interjection. On 12-02 two 2x codes2 runs recorded 319 and 313 ms of extra silence at different boundaries despite ready successor PCM. A third run using a persistent logcat connection stayed within 38 ms. The delay of the two slow transitions occurred mainly after confirming the preceding position. In the final 575fbf60 build the maximum measured boundary excess was 42 ms in a complete codes2 run and 45 ms in both complete fast2 runs. A separate 408 ms interruption within a single prepared word on an intermediate build led to decoupling UI notification from the audio writer. The cause of the earlier cross-sentence observations is still open. See docs/superpowers/plans/2026-12-02-offline-tts-chunked-playback.md and the 12-01 dense-dialogue spec.",
   "symptom": "One normal-entry fixed-sample run at 1x on the dedicated API34 ARM64 emulator contains a measured 0.923208-second internal low-level interval even though the successor PCM was already generated. The app independently logs an 810ms playEnd-to-next-playStart handoff at that boundary. This is a remaining continuity investigation, separate from the resolved short-initial-unit generation deficit in BUG-2026-063.",
   "root_cause": "Undetermined. The successor was ready approximately seven seconds before the preceding playEnd, excluding synthesis supply as the limiting factor at this boundary. AudioFlinger and SystemUI also slowed in the same window, but correlation does not establish whether application dispatch, old-track release, progress persistence, new-track startup or wider emulator scheduling caused the delay. The original run lacks timestamps separating these phases. No fsync, application-main-thread or stop-the-world GC cause is confirmed; reported concurrent GC total durations must not be treated as equivalent pause durations.",
   "fix": [
@@ -37,5 +38,5 @@
   ],
   "confidence": 0.95,
   "created_at": "2026-10-16",
-  "updated_at": "2026-10-24"
+  "updated_at": "2026-12-02"
 }

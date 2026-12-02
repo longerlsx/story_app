@@ -1,0 +1,14 @@
+{
+  "id": "BUG-2026-075",
+  "title": "The supported-character filter skips the spoken interjection 嗯 before MNN can apply its pronunciation alias",
+  "status": "fixed in the 12-02 Ayato build; device listening verification recorded in the implementation plan",
+  "symptom": "The normal reader skips a standalone 嗯。 in dialogue. The service confirms the source range as skipped without a synthesis or playback event. 好。 and other supported replies play.",
+  "root_cause": "In the 11-30 APK ReaderTtsChineseFrontend drops 嗯 before MnnChineseFrontend can apply its existing 嗯 to 恩 substitution. In the packaged assets, 嗯 is absent from both supported-codepoints.txt and the pronunciation lexicon, while 恩 is present. 呣 to 母 follows the same ordering.",
+  "fix": ["Use the same pronunciationAlias mapping in coverage and MNN pronunciation. Keep original segment text and source offsets."],
+  "impact": "Dialogue can lose a spoken reply and have fewer audible successors than source lines. The independent startup supply gap also reproduces with four fully audible replies.",
+  "evidence": ["11-30 delivery, ARM64 API 34, 1.45x and 2x dialogue runs. See docs/superpowers/specs/2026-12-01-dense-dialogue-playback.md.", "On the 12-02 final APK the real engine played 嗯。, 呣。 and 嗯，好。 in source order after the currently speaking long sentence was blocked. The progress at the end matched the original book. See docs/superpowers/plans/2026-12-02-offline-tts-chunked-playback.md for device results and the start1 recording."],
+  "tags": ["android", "tts", "mnn", "text-normalization", "resolved"],
+  "confidence": 0.99,
+  "created_at": "2026-12-01",
+  "updated_at": "2026-12-02"
+}

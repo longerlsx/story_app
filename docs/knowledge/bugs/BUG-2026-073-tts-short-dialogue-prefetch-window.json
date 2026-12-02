@@ -2,6 +2,7 @@
   "id": "BUG-2026-073",
   "title": "Two short questions occupy the entire prefetch window and delay a long answer",
   "status": "resolved on the reproduced emulator excerpt",
+  "follow_up": "The 12-02 delivery allows 24 audible successors under a 12-second playable target and an 8 MiB PCM soft limit. With 450 ms reply endings in both builds, the 8/24 control raised contiguous reserve at the end of the opening sentence in 2x screen-off codes2 from 2.827 to 12.202 seconds. Earlier trials and the final first- and last-chunk margins are in docs/superpowers/plans/2026-12-02-offline-tts-chunked-playback.md.",
   "symptom": "At 1.45x the original Ayato APK repeatedly ran out of prepared audio after two short questions in chapter 4 of 日化人生[科研]. The recorded replay contained 3.589 seconds of quiet at this boundary.",
   "root_cause": "Two future slots were filled by short questions whose combined natural PCM lasted 2.48 seconds. No more synthesis began until the first question started playing, even though the two baseline runs had 8.2 and 9.1 seconds of idle generation time available. The following 65-character segment took longer to generate than the questions took to play.",
   "fix": [
@@ -18,5 +19,5 @@
   "tags": ["android", "tts", "prefetch", "playback-rate", "supply-gap", "resolved"],
   "confidence": 0.99,
   "created_at": "2026-11-24",
-  "updated_at": "2026-11-24"
+  "updated_at": "2026-12-02"
 }

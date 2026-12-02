@@ -1,7 +1,8 @@
 {
   "id": "BUG-2026-063",
   "title": "A very short initial speech unit finishes before the next longer unit is generated",
-  "status": "resolved",
+  "status": "resolved for the reproduced cold-start and manual-resume supply gaps on ARM64 API 34",
+  "current_scope": "In the 11-30 Ayato build, whole-sentence publication delayed the long successor of several short replies. The 12-02 Ayato build publishes existing synthesis subclauses in sequence. In three mixed-order runs per input at 1.45x the median excess silence before the long sentence was 23 ms (fourCold), 1 ms (fourResume) and 14 ms (start1). Tap-to-speech and both internal commas were measured on the same recordings. See docs/superpowers/plans/2026-12-02-offline-tts-chunked-playback.md. The entries below describe the earlier ZipVoice case from 2026-10-16.",
   "symptom": "A normal-entry cold start on the dedicated API34 ARM64 emulator plays a five-character first unit, then leaves a measured 2.849771-second internal silent interval before a forty-character first unit in the next chapter. The source is normally imported cold-short.txt; the previous process is force-stopped and confirmed absent before launching the app and starting listening through the reader.",
   "root_cause": "Before the fix, the service only requested upcoming audio after onUtteranceStarted. The initial unit has no earlier playing unit to provide preparation time: its 949ms PCM ends well before the following unit's 3646ms synthesis completes. The two-future-unit queue fixes steady playback lookahead but cannot create startup lead for this short head. Native generation is serialized, while AudioTrack playback does not hold the native mutex; generation/playback mutual exclusion is not the cause. Moving the request slightly ahead of the first-frame callback alone cannot cover this roughly 2.7-second supply deficit.",
   "fix": [
@@ -37,5 +38,5 @@
   ],
   "confidence": 0.99,
   "created_at": "2026-10-16",
-  "updated_at": "2026-10-16"
+  "updated_at": "2026-12-02"
 }
