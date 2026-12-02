@@ -35,7 +35,7 @@
 
 将候选包覆盖安装到旧版后，原书停在字符378，动画默认开启。点选关闭后位置不变，切到滚动时该行隐藏，切回分页仍选中关闭。强制停止进程再启动后，原书、字符378和关闭选择均保留。[设置及进度对照](../../../app/build/outputs/page-turn-20261130/evidence/settings-checks.json)
 
-本次 ARM64 APK 的 SHA-256 为 `9231490733a17ef302e341d000a14f15464f1cb43d5536f9a8214e85e303ae1f`。[覆盖安装包](../../../app/build/outputs/page-turn-20261130/daliamao-page-turn-20261130-arm64.apk)
+本次 ARM64 APK 的 SHA-256 为 `9231490733a17ef302e341d000a14f15464f1cb43d5536f9a8214e85e303ae1f`。该历史安装包已于 12 月 2 日清理。最新版下载见[项目概览](../../current-state.md)。
 
 Android API 34 模拟器的6项分页组件测试通过。第一版候选曾出现主指抬起后静止掌缘拖延页面确认，以及在空白处按住再拖足25%仍回弹。最终候选在主指抬起时结束原生拖动，只有正文确实认领了长按重读才屏蔽后续横拖。这两个回归与拖中位置、瞬切帧检查均已通过。[6项设备用例结果](../../../app/build/outputs/page-turn-20261130/evidence/visual-tests.txt)
 

@@ -38,6 +38,6 @@
 - 从 11 月 30 日分页版直接覆盖安装，四本书的 TXT、章节索引和元数据，加上阅读锚点和设置，共 14 个文件的 SHA-256 逐项相同。冷启动后原书仍在原文第 389 字、语速仍为 1.45×。[覆盖前](../../../app/build/outputs/text-blocking/evidence/final-library-before.sha256) · [覆盖后](../../../app/build/outputs/text-blocking/evidence/final-library-after.sha256)
 - 最终包另跑通 7 项阅读与服务设备回归，包括三种听书长按重读、跨章和暂停中修改规则，以及分页实播后再次选段。先前候选包上也走过开关动画各一次冷邻章翻页、滚动选段、无效短规则和整书恢复。[最终包设备结果](../../../app/build/outputs/text-blocking/evidence/final-reader-and-service.txt) · [其他操作及对应构建](../../../app/build/outputs/text-blocking/evidence/ui-additional-cases.txt)
 
-交付包为 `com.longerlsx.storyapp`，ABI 为 `arm64-v8a`，沿用上版签名。APK 的 SHA-256 为 `b7115a335a889f708e5fbd85ea0cb3ebdab3be32237bc82804f4d1c65d6699b3`。473 项 JVM 单测全部通过，Android lint 报告 0 个错误、15 个警告、2 个提示。小米 15 Ultra 上的实际听感由用户试听确认。[覆盖安装 APK](../../../app/build/outputs/text-blocking/daliamao-text-blocking-arm64.apk)
+交付包为 `com.longerlsx.storyapp`，ABI 为 `arm64-v8a`，沿用上版签名。APK 的 SHA-256 为 `b7115a335a889f708e5fbd85ea0cb3ebdab3be32237bc82804f4d1c65d6699b3`。473 项 JVM 单测全部通过，Android lint 报告 0 个错误、15 个警告、2 个提示。小米 15 Ultra 上的实际听感由用户试听确认。该历史安装包已于 12 月 2 日清理。最新版下载见[项目概览](../../current-state.md)。
 
 模拟器证据存放在[本机交付目录](../../../app/build/outputs/text-blocking)。一次性验收代码预算：预计 100 行，硬上限 800 行；默认不进入仓库。
