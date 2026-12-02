@@ -10,6 +10,8 @@ data class ReaderTtsSegment(
     val endBoundary: ReaderTtsEndBoundary = ReaderTtsEndBoundary.NONE,
     /** Full-chapter decoration decisions survive resumed and chunked speech. */
     val decorationAlreadyClassified: Boolean = false,
+    /** The next visible paragraph is another short reply. This affects playback, not synthesis. */
+    val shortReplyPause: Boolean = false,
 ) {
     /** Callback offsets are UTF-16 indices, just like Android and the source chapter. */
     fun sourceRangeForSpokenRange(start: Int, end: Int): ReaderTtsCharacterRange {

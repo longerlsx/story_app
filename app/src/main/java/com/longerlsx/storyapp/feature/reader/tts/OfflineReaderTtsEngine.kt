@@ -4,9 +4,11 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
 import android.os.SystemClock
 import android.os.Process
 import android.util.Log
+import android.util.LruCache
 import com.longerlsx.storyapp.core.model.ReaderBundledVoices
 import com.longerlsx.storyapp.core.model.ReaderTtsSettings
 import kotlinx.coroutines.CancellationException
@@ -18,7 +20,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -39,7 +40,13 @@ class OfflineReaderTtsEngine(
     private val audioLock = Any()
     @Volatile private var closed = false
     @Volatile private var model: Long? = null
-    private var frontend: ReaderTtsChineseFrontend? = null
+    @Volatile private var frontend: ReaderTtsChineseFrontend? = null
+    // The service and the producer inspect the same candidate window. Cache only text
+    // preparation; pronunciation inputs and waveforms have their own bounded lifetimes.
+    // Two full 24-sentence windows, independent of the audio prefetch limit.
+    private val preparedText = object : LruCache<ReaderTtsSegment, ReaderTtsPreparedText>(48) {
+        override fun create(key: ReaderTtsSegment): ReaderTtsPreparedText? = frontend?.prepare(key)
+    }
     private var chineseFrontend: MnnChineseFrontend? = null
     @Volatile private var settings = ReaderTtsSettings()
     private var playbackJob: Job? = null
@@ -47,6 +54,8 @@ class OfflineReaderTtsEngine(
     private val activeTrack: AudioTrack? get() = audioOutput?.track
     private var segmentDrained = true
     private var activeTrackUtterance: String? = null
+    private var pausePolicyUtterance: String? = null
+    @Volatile private var shortReplyPause = false
     private var focusPauseGate: CompletableDeferred<Unit>? = null
     private var focusPauseStartedAt: Long? = null
     private var totalFocusPauseMillis = 0L
@@ -56,7 +65,7 @@ class OfflineReaderTtsEngine(
         onBufferChanged = { readyBytes, largestSegmentBytes ->
             Log.i(TAG, "prefetch readyBytes=$readyBytes largestReadySegmentBytes=$largestSegmentBytes")
         },
-        generate = ::generateAudio,
+        openSource = ::openSource,
     )
 
     override suspend fun initialize(): Result<List<ReaderTtsVoiceOption>> {
@@ -118,8 +127,22 @@ class OfflineReaderTtsEngine(
         if (!closed && model != null) preparation.prepareNext(segment, settings)
     }
 
+    private fun preparedSpeech(segment: ReaderTtsSegment): ReaderTtsPreparedText? {
+        // A shorter tail is a write-time decision. Both policies use the same text and phones.
+        val key = if (segment.shortReplyPause) segment.copy(shortReplyPause = false) else segment
+        return preparedText.get(key)
+    }
+
     override fun hasSpeech(segment: ReaderTtsSegment): Boolean =
-        frontend?.prepare(segment) != ReaderTtsPreparedText.NoSpeech
+        preparedSpeech(segment) != ReaderTtsPreparedText.NoSpeech
+
+    override fun canReadShortReply(segment: ReaderTtsSegment): Boolean = frontend?.canReadShortReply(segment) == true
+
+    override fun updateShortReplyPause(utteranceId: String, enabled: Boolean) {
+        synchronized(audioLock) {
+            if (pausePolicyUtterance == utteranceId) shortReplyPause = enabled
+        }
+    }
 
     override fun prepareUpcoming(segments: List<ReaderTtsSegment>, retainMatchingTail: Boolean) {
         if (!closed && model != null) preparation.prepareUpcoming(segments, settings, retainMatchingTail)
@@ -154,25 +177,27 @@ class OfflineReaderTtsEngine(
                 playbackJob = null
             }
             segmentDrained = false
+            pausePolicyUtterance = utteranceId
+            shortReplyPause = segment.shortReplyPause
         }
         val generation = epoch.get()
         val selected = settings
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val generated = preparation.takeForPlayback(
-                    segment, selected, selected.speechRate, initialNextSegment,
-                )
-                ensureCurrent(generation)
-                when (generated) {
-                    is ReaderSpeechAudio -> {
-                        play(generation, utteranceId, segment, generated.samples, generated.sampleRate, selected.speechRate, selected.pitch)
-                        notifyWhilePlaying(generation) { callback.onUtteranceCompleted(utteranceId) }
-                    }
-                    ReaderSkippedAudio -> notifyWhilePlaying(generation) {
+                val stream = preparation.openForPlayback(segment, selected, selected.speechRate, initialNextSegment)
+                if (stream == null) {
+                    notifyWhilePlaying(generation) {
                         synchronized(audioLock) { segmentDrained = true }
                         Log.i(TAG, "sourceSkipped utterance=$utteranceId chapter=${segment.chapterIndex} offset=${segment.startCharOffset} end=${segment.endCharOffset}")
                         callback.onUtteranceSkipped(utteranceId)
                     }
+                } else {
+                    try {
+                        play(generation, utteranceId, segment, stream, selected)
+                    } finally {
+                        stream.close()
+                    }
+                    notifyWhilePlaying(generation) { callback.onUtteranceCompleted(utteranceId) }
                 }
             } catch (_: CancellationException) {
                 // Stopping an old request must neither confirm nor fail a later request.
@@ -190,64 +215,66 @@ class OfflineReaderTtsEngine(
         return true
     }
 
-    private suspend fun generateAudio(segment: ReaderTtsSegment, selected: ReaderTtsSettings): ReaderPreparedAudio =
-        nativeMutex.withLock {
-            val jobContext = currentCoroutineContext()
-            jobContext.ensureActive()
+    private suspend fun openSource(segment: ReaderTtsSegment, selected: ReaderTtsSettings): ReaderAudioChunkSource {
+        val speech = preparedSpeech(segment) as? ReaderTtsPreparedText.Speech
+            ?: return ReaderAudioChunkSource { null }
+        val startedAt = SystemClock.elapsedRealtime()
+        val cpuStartedAt = Process.getElapsedCpuTime()
+        val voice = ReaderBundledVoices.resolve(selected.voiceName)
+        val location = "chapter=${segment.chapterIndex} offset=${segment.startCharOffset}"
+        Log.i(TAG, "synthesisStart $location end=${segment.endCharOffset} chars=${segment.spokenText.length} sid=${voice.speakerId} elapsedRealtime=$startedAt")
+        val inputs = nativeMutex.withLock {
             if (closed) throw CancellationException("Engine closed")
-            val readyModel = checkNotNull(model)
-            val preparedSpeech = when (val prepared = checkNotNull(frontend).prepare(segment)) {
-                is ReaderTtsPreparedText.Speech -> prepared
-                ReaderTtsPreparedText.NoSpeech -> return@withLock ReaderSkippedAudio
-            }
-            val startedAt = SystemClock.elapsedRealtime()
-            val cpuStartedAt = Process.getElapsedCpuTime()
-            val voice = ReaderBundledVoices.resolve(selected.voiceName)
-            Log.i(TAG, "synthesisStart chapter=${segment.chapterIndex} offset=${segment.startCharOffset} end=${segment.endCharOffset} chars=${segment.spokenText.length} sid=${voice.speakerId} elapsedRealtime=$startedAt")
             val chinese = checkNotNull(chineseFrontend)
-            // Bound decoder workspace after letter/number expansion. Existing ICU word boundaries
-            // keep a forced memory limit from splitting ordinary Chinese words unnecessarily.
-            val inputs = preparedSpeech.units.flatMap { unit ->
+            speech.units.flatMap { unit ->
                 val chunks = chinese.prepareBounded(unit.text, boundaries = AndroidReaderTtsTextBoundaries::analyze)
                 chunks.mapIndexed { index, input ->
                     input to if (index == chunks.lastIndex) unit.endBoundary else ReaderTtsEndBoundary.NONE
                 }
             }
-            val parts = inputs.mapIndexed { index, (input, boundary) ->
-                jobContext.ensureActive()
-                val samples = MnnReaderNative.nativeGenerate(readyModel, input.phones, input.tones,
-                    input.languages, input.bertTokens, input.word2ph)
-                jobContext.ensureActive()
+        }
+        var index = 0
+        var totalFrames = 0L
+        var firstSignal = -1L
+        var lastSignal = -1L
+        return ReaderAudioChunkSource {
+            val part = inputs.getOrNull(index)
+            if (part == null) null else {
+                val (input, boundary) = part
+                val samples = nativeMutex.withLock {
+                    if (closed) throw CancellationException("Engine closed")
+                    MnnReaderNative.nativeGenerate(checkNotNull(model), input.phones, input.tones,
+                        input.languages, input.bertTokens, input.word2ph)
+                }
+                currentCoroutineContext().ensureActive()
                 if (closed) throw CancellationException("Engine closed")
                 check(samples.isNotEmpty()) { "这段文字没有生成声音，请重试或换一处开始" }
-                val natural = ReaderSpeechAudio(samples, SAMPLE_RATE)
-                ReaderTtsProsody.prepare(natural, boundary).also { prepared ->
-                    Log.i(TAG, "prosody chapter=${segment.chapterIndex} offset=${segment.startCharOffset} unit=$index boundary=$boundary rawMs=${natural.samples.size * 1000L / natural.sampleRate} preparedMs=${prepared.samples.size * 1000L / prepared.sampleRate}")
+                val prepared = ReaderTtsProsody.prepare(ReaderSpeechAudio(samples, SAMPLE_RATE), boundary)
+                val frames = prepared.samples.size
+                val first = prepared.samples.indexOfFirst { kotlin.math.abs(it) > 0.01f }
+                val last = prepared.samples.indexOfLast { kotlin.math.abs(it) > 0.01f }
+                if (firstSignal < 0 && first >= 0) firstSignal = totalFrames + first
+                if (last >= 0) lastSignal = totalFrames + last
+                totalFrames += frames
+                val now = SystemClock.elapsedRealtime()
+                val isLast = index == inputs.lastIndex
+                Log.i(TAG, "prosody $location unit=$index boundary=$boundary rawMs=${samples.size * 1000L / SAMPLE_RATE} preparedMs=${frames * 1000L / SAMPLE_RATE}")
+                Log.i(TAG, "chunkReady $location unit=$index frames=$frames shortReplyFrames=${prepared.shortReplyFrames} firstSignalFrame=$first lastSignalFrame=$last elapsedRealtime=$now")
+                if (isLast) {
+                    Log.i(TAG, "synthesisMs=${now - startedAt} audioMs=${totalFrames * 1000 / SAMPLE_RATE} chars=${segment.spokenText.length} rate=${selected.speechRate} $location end=${segment.endCharOffset} sid=${voice.speakerId} processCpuMs=${Process.getElapsedCpuTime() - cpuStartedAt} leadingQuietMs=${firstSignal.coerceAtLeast(0) * 1000 / SAMPLE_RATE} trailingQuietMs=${(totalFrames - 1 - lastSignal.coerceAtLeast(0)) * 1000 / SAMPLE_RATE} boundary=${segment.endBoundary} elapsedRealtime=$now")
                 }
+                index++
+                ReaderAudioChunk(prepared, isLast)
             }
-            if (parts.isEmpty()) return@withLock ReaderSkippedAudio
-            val audio = ReaderSpeechAudio(FloatArray(parts.sumOf { it.samples.size }), SAMPLE_RATE)
-            var destination = 0
-            for (part in parts) {
-                part.samples.copyInto(audio.samples, destination)
-                destination += part.samples.size
-            }
-            val completedAt = SystemClock.elapsedRealtime()
-            // Diagnostic only: never trim consonants or reinterpret every quiet interval as a pause.
-            val firstSignal = audio.samples.indexOfFirst { kotlin.math.abs(it) > 0.01f }.coerceAtLeast(0)
-            val lastSignal = audio.samples.indexOfLast { kotlin.math.abs(it) > 0.01f }.coerceAtLeast(0)
-            Log.i(TAG, "synthesisMs=${completedAt - startedAt} audioMs=${audio.samples.size.toLong() * 1000 / audio.sampleRate} chars=${segment.spokenText.length} rate=${selected.speechRate} chapter=${segment.chapterIndex} offset=${segment.startCharOffset} end=${segment.endCharOffset} sid=${voice.speakerId} processCpuMs=${Process.getElapsedCpuTime() - cpuStartedAt} leadingQuietMs=${firstSignal * 1000L / audio.sampleRate} trailingQuietMs=${(audio.samples.size - 1 - lastSignal) * 1000L / audio.sampleRate} boundary=${segment.endBoundary} elapsedRealtime=$completedAt")
-            ReaderSpeechAudio(audio.samples, audio.sampleRate)
         }
+    }
 
     private suspend fun play(
         generation: Long,
         utteranceId: String,
         segment: ReaderTtsSegment,
-        samples: FloatArray,
-        sampleRate: Int,
-        speechRate: Float,
-        pitch: Float,
+        stream: ReaderAudioStream,
+        selected: ReaderTtsSettings,
     ) {
         awaitPlaybackAllowed(generation)
         val output = synchronized(audioLock) {
@@ -255,9 +282,9 @@ class OfflineReaderTtsEngine(
             audioOutput ?: run {
                 val created = AudioTrack.Builder()
                     .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                    .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                     .setTransferMode(AudioTrack.MODE_STREAM)
-                    .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT), sampleRate / 5 * 4))
+                    .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT), SAMPLE_RATE / 5 * Float.SIZE_BYTES))
                     .build()
                 if (created.state != AudioTrack.STATE_INITIALIZED) {
                     created.release()
@@ -271,70 +298,64 @@ class OfflineReaderTtsEngine(
         }
         val track = output.track
         val startFrame = output.writtenFrames
-        val endFrame = startFrame + samples.size
-        fun playedFrames(): Long = synchronized(audioLock) {
+        fun logPlayback(event: String) = synchronized(audioLock) {
             ensureCurrent(generation)
-            output.playedFrames()
-        }
-        fun logPlayback(event: String) {
-            Log.i(TAG, "$event utterance=$utteranceId chapter=${segment.chapterIndex} offset=${segment.startCharOffset} chars=${segment.spokenText.length} session=${track.audioSessionId} startFrame=$startFrame endFrame=$endFrame playedFrame=${playedFrames()} elapsedRealtime=${SystemClock.elapsedRealtime()}")
+            Log.i(TAG, "$event utterance=$utteranceId chapter=${segment.chapterIndex} offset=${segment.startCharOffset} chars=${segment.spokenText.length} session=${track.audioSessionId} startFrame=$startFrame endFrame=${output.writtenFrames} playedFrame=${output.playedFrames()} elapsedRealtime=${SystemClock.elapsedRealtime()}")
         }
         var completed = false
         try {
-            synchronized(audioLock) {
+            var threshold = synchronized(audioLock) {
                 ensureCurrent(generation)
                 activeTrackUtterance = utteranceId
-                // The preceding unit is drained before changing parameters on this shared track.
                 track.playbackParams = track.playbackParams
-                    .setPitch(pitch.coerceIn(0.8f, 1.2f))
-                    .setSpeed(speechRate.coerceIn(0.5f, 2f))
+                    .setPitch(selected.pitch.coerceIn(0.8f, 1.2f))
+                    .setSpeed(selected.speechRate.coerceIn(0.5f, 2f))
                 if (focusPauseGate == null) track.play() else track.pause()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val nominal = minOf(output.initialThreshold, track.bufferSizeInFrames)
+                    if (track.startThresholdInFrames == nominal) nominal else track.setStartThresholdInFrames(nominal)
+                } else track.bufferSizeInFrames
             }
-            var offset = 0
-            var announced = false
-            suspend fun announceIfStarted(head: Long) {
-                if (!announced && head > startFrame) {
-                    announced = true
+            val writer = object : ReaderChunkTrack {
+                override val writtenFrames get() = output.writtenFrames
+                override val startThresholdFrames get() = threshold
+                override fun playedFrames(): Long = synchronized(audioLock) {
+                    ensureCurrent(generation)
+                    reportResumedPlayback(track)
+                    output.playedFrames()
+                }
+                override suspend fun awaitAllowed() = awaitPlaybackAllowed(generation)
+                override fun clockMillis() = playbackClockMillis()
+                override fun write(samples: FloatArray, offset: Int, count: Int): Int = synchronized(audioLock) {
+                    ensureCurrent(generation)
+                    if (focusPauseGate != null) return@synchronized 0
+                    val accepted = track.write(samples, offset, minOf(count, SAMPLE_RATE / 20), AudioTrack.WRITE_NON_BLOCKING)
+                    if (accepted > 0) output.writtenFrames += accepted
+                    accepted
+                }
+            }
+            playReaderChunks(writer, stream::peek, stream::releaseChunk,
+                effectiveFrames = { chunk -> chunk.frames(shortReplyPause) },
+                onStarted = {
                     logPlayback("playStart")
                     notifyWhilePlaying(generation) {
                         callback.onUtteranceStarted(utteranceId)
                         callback.onUtteranceRangeStart(utteranceId, 0, segment.spokenText.length)
                     }
-                }
-            }
-            while (offset < samples.size) {
-                currentCoroutineContext().ensureActive()
-                awaitPlaybackAllowed(generation)
-                val written = track.write(samples, offset, minOf(sampleRate / 20, samples.size - offset), AudioTrack.WRITE_BLOCKING)
-                ensureCurrent(generation)
-                check(written >= 0) { "音频输出已中断，请继续或重新开始" }
-                if (written == 0) {
-                    delay(10)
-                    continue
-                }
-                offset += written
-                synchronized(audioLock) {
-                    ensureCurrent(generation)
-                    output.writtenFrames += written
-                }
-                reportResumedPlayback(track)
-                announceIfStarted(playedFrames())
-            }
-            var lastHead = -1L
-            var lastAdvancedAt = playbackClockMillis()
-            while (true) {
-                awaitPlaybackAllowed(generation)
-                val head = playedFrames()
-                reportResumedPlayback(track)
-                announceIfStarted(head)
-                if (head >= endFrame) break
-                if (head != lastHead) {
-                    lastHead = head
-                    lastAdvancedAt = playbackClockMillis()
-                }
-                check(playbackClockMillis() - lastAdvancedAt < 5_000) { "音频播放停滞，请继续或重新开始" }
-                delay(10)
-            }
+                },
+                onChunkWritten = { index, from, until ->
+                    // A tiny clause may be all the producer can supply right now. Lower the
+                    // startup threshold only after its PCM is safely in the track.
+                    val frames = (until - from).toInt()
+                    if (frames in 1 until threshold && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        synchronized(audioLock) {
+                            ensureCurrent(generation)
+                            threshold = track.setStartThresholdInFrames(frames)
+                        }
+                    }
+                    Log.i(TAG, "chunkWritten utterance=$utteranceId chapter=${segment.chapterIndex} offset=${segment.startCharOffset} unit=$index session=${track.audioSessionId} startFrame=$from endFrame=$until elapsedRealtime=${SystemClock.elapsedRealtime()}")
+                },
+            )
             logPlayback("playEnd")
             completed = true
         } finally {
@@ -445,6 +466,7 @@ class OfflineReaderTtsEngine(
     private fun releaseAudioOutput() {
         val output = audioOutput
         audioOutput = null
+        pausePolicyUtterance = null
         activeTrackUtterance = null
         resumeCheckpoint = null
         segmentDrained = true
@@ -500,6 +522,8 @@ class OfflineReaderTtsEngine(
     private data class ResumeCheckpoint(val utteranceId: String, val sessionId: Int, val frame: Long, val requestedAt: Long)
 
     private class AudioOutput(val track: AudioTrack) {
+        val initialThreshold = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            track.startThresholdInFrames else track.bufferSizeInFrames
         var writtenFrames = 0L
         private var previousHead = 0L
         private var headEpoch = 0L

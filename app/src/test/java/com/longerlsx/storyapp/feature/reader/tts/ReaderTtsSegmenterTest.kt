@@ -5,6 +5,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReaderTtsSegmenterTest {
+    @Test
+    fun onlyWholeAdjacentShortReplyParagraphsUseTheShorterEnding() {
+        fun flags(text: String, start: Int = 0) = ReaderTtsSegmenter.segment(0, text, startCharOffset = start)
+            .map { it.shortReplyPause }
+        assertEquals(listOf(true, true, false), flags("“嗯，好。”\n行，走吧。\n真的吗？"))
+        assertEquals(listOf(false, false, false), flags("好。\n路上经过的人。\n嗯。"))
+        assertEquals(listOf(false, false, false), flags("他说。好。\n走。"))
+        assertEquals(listOf(false, false), flags("长段里面最后一句。\n走。", 5))
+        for (ineligible in listOf("……", "嗯……", "好—", "A。", "2。")) {
+            assertEquals(false, flags("好。\n" + ineligible + "\n走。").first())
+        }
+    }
+
 
     @Test
     fun paragraphBreaksRemainSpeechBoundariesEvenWhenTheTextIsShort() {

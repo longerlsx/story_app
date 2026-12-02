@@ -41,12 +41,16 @@ internal object ReaderTtsProsody {
             maxOf(frames(pauseMillis) - keptLeading, minOf(existingTrailing, guard))
         }
         val from = firstVoice - keptLeading
-        if (from == 0 && keptTrailing == existingTrailing) return audio
+        val size = voiceEnd - from + keptTrailing
+        val shortReplyFrames = if (endBoundary == ReaderTtsEndBoundary.PARAGRAPH) {
+            voiceEnd - from + maxOf(frames(450) - keptLeading, minOf(existingTrailing, guard))
+        } else size
+        if (from == 0 && keptTrailing == existingTrailing) return audio.copy(shortReplyFrames = shortReplyFrames)
         val retainedEnd = voiceEnd + minOf(existingTrailing, keptTrailing)
-        val output = FloatArray(voiceEnd - from + keptTrailing)
+        val output = FloatArray(size)
         // Copy the full voiced interior, including any long silence or quiet
         // consonants inside it. Only the consecutive outer edges may be shortened.
         samples.copyInto(output, destinationOffset = 0, startIndex = from, endIndex = retainedEnd)
-        return ReaderSpeechAudio(output, audio.sampleRate)
+        return ReaderSpeechAudio(output, audio.sampleRate, shortReplyFrames)
     }
 }

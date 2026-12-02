@@ -28,6 +28,7 @@ import com.longerlsx.storyapp.core.model.ImportSourceType
 import com.longerlsx.storyapp.core.model.ListeningProgress
 import com.longerlsx.storyapp.core.model.ReaderTtsSettings
 import com.longerlsx.storyapp.core.model.ReaderTtsTimerPreset
+import com.longerlsx.storyapp.data.reader.TextBlockRule
 import com.longerlsx.storyapp.data.reader.TextBlockRules
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsNotificationFactory
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsService
@@ -112,6 +113,7 @@ class ReaderOfflineListeningTest {
             val ends = events("playEnd ")
             val synthesisStarts = events("synthesisStart ")
             val synthesisEnds = events("synthesisMs=")
+            val readyChunks = events("chunkReady ")
             assertEquals("The input contains twenty natural speech segments", 20, starts.size)
             assertEquals(starts.size, ends.size)
             assertEquals(starts.size, synthesisStarts.size)
@@ -123,10 +125,15 @@ class ReaderOfflineListeningTest {
                 val finish = ends.single { it.getValue("utterance") == start.getValue("utterance") }
                 val synthesisStart = synthesisStarts.single { location(it) == location(start) }
                 val synthesisEnd = synthesisEnds.single { location(it) == location(start) }
+                val chunks = readyChunks.filter { location(it) == location(start) }
+                assertTrue("Every spoken segment has ready PCM", chunks.isNotEmpty())
+                val indices = chunks.map { it.getValue("unit").toInt() }
+                assertEquals((indices.first()..indices.last()).toList(), indices)
                 assertEquals(location(start), location(finish))
-                assertTrue(time(synthesisStart) <= time(synthesisEnd) && time(synthesisEnd) <= time(start))
+                assertTrue(time(synthesisStart) <= time(chunks.first()) && time(chunks.first()) <= time(start))
+                assertTrue(time(synthesisEnd) <= time(finish) && time(chunks.last()) <= time(finish))
                 assertTrue(time(start) < time(finish))
-                Triple(start, finish, synthesisEnd)
+                Triple(start, finish, chunks.first())
             }
             val transitions = completed.zipWithNext().map { (previous, next) ->
                 val from = location(previous.first)
@@ -227,6 +234,41 @@ class ReaderOfflineListeningTest {
             val events = offlineEventsSince(marker)
             assertTrue(events.contains("synthesisMs="))
             assertTrue(events.lineSequence().any { it.contains("playEnd ") && it.contains("chapter=0 ") })
+        }
+    }
+
+    @Test
+    fun blockingAnAudibleLongSentenceDropsItsTailAndPlaysBothInterjections() {
+        val first = "他推开临河的小窗望着山路上最后一辆马车慢慢远去，直到车轮碾过碎石的声音消失在薄雾深处，才回头把今晚听到的每一句叮嘱仔细写在桌角那本已经泛黄的册子上。"
+        val replies = listOf("嗯。", "呣。", "嗯，好。")
+        val text = (listOf(first) + replies).joinToString("\n")
+        val book = seedBook("offline-interrupt-chunks", listOf(text))
+        val marker = "interruptChunksBegin=" + SystemClock.elapsedRealtime()
+        val rules = TextBlockRules.forContext(application)
+        val rule = TextBlockRule(first)
+        try {
+            ActivityScenario.launch<MainActivity>(mainIntent()).use {
+                Log.i(TAG, marker)
+                startFromReader(book)
+                awaitCondition("first chunk of the long sentence is playing", 60_000) {
+                    controller.playbackState == ReaderTtsSessionState.PLAYING && audioManager.isMusicActive
+                }
+                assertEquals(0, controller.playbackSnapshot.currentSegment?.startCharOffset)
+                assertTrue(rules.add(listOf(rule)) != null)
+                awaitCondition("remaining replies finish at the original book end", 60_000) {
+                    controller.playbackState == ReaderTtsSessionState.STOPPED_AT_BOOK_END && progress(book.id)?.completed == true
+                }
+                val events = offlineEventsSince(marker).lines()
+                fun offsets(event: String) = events.filter { it.contains(event) }.map {
+                    it.substringAfter(" offset=").substringBefore(' ').toInt()
+                }
+                val starts = replies.map { text.indexOf("\n" + it) + 1 }
+                assertEquals(listOf(0) + starts, offsets("playStart "))
+                assertEquals(starts, offsets("playEnd "))
+                assertEquals(0 to text.length, requireNotNull(progress(book.id)).position())
+            }
+        } finally {
+            rules.delete(rule)
         }
     }
 

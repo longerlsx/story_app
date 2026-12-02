@@ -404,9 +404,15 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
                         .map { ReaderTtsQueuedSegment(it, current.chapterTitle) }
                 }
                 if (!isCurrent(token) || id != activeUtteranceId) return@launch
-                activeQueue = listOf(current) + tail
+                val next = tail.firstOrNull()?.segment
+                val shortPause = next != null && segment.endBoundary == ReaderTtsEndBoundary.PARAGRAPH &&
+                    ReaderTtsSegmenter.shortReplyPair(updated.text,
+                        updated.visibleOffset(segment.startCharOffset), updated.visibleOffset(segment.endCharOffset),
+                        updated.visibleOffset(next.startCharOffset), updated.visibleOffset(next.endCharOffset))
+                activeQueue = listOf(current.copy(segment = segment.copy(shortReplyPause = shortPause))) + tail
                 activeQueueIndex = 0
                 activeProjection = updated
+                engine?.let { it.updateShortReplyPause(id, playbackSegment(activeQueue, 0, it).shortReplyPause) }
                 ruleRefresh = null
                 prepareUpcomingAudio(token, id, replacingRules = true)
             } catch (cancelled: CancellationException) {
@@ -501,15 +507,26 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         limit: Int,
     ): List<ReaderTtsSegment> = withContext(Dispatchers.Default) {
         val speech = ArrayList<ReaderTtsSegment>(limit)
-        for (candidate in candidates) {
+        for (index in candidates.indices) {
             coroutineContext.ensureActive()
-            if (selectedEngine.hasSpeech(candidate.segment)) {
-                speech += candidate.segment
+            val candidate = playbackSegment(candidates, index, selectedEngine)
+            if (selectedEngine.hasSpeech(candidate)) {
+                speech += candidate
                 if (speech.size == limit) break
             }
             yield()
         }
         speech
+    }
+
+    private fun playbackSegment(
+        queue: List<ReaderTtsQueuedSegment>, index: Int, selectedEngine: ReaderTtsEngine,
+    ): ReaderTtsSegment {
+        val segment = queue[index].segment
+        if (!segment.shortReplyPause) return segment
+        val next = queue.getOrNull(index + 1)?.segment
+        return if (next != null && selectedEngine.canReadShortReply(segment) && selectedEngine.canReadShortReply(next)) segment
+        else segment.copy(shortReplyPause = false)
     }
 
     private fun prepareNextChapter(bookId: String, chapter: Int): Deferred<ReaderTtsChapterQueueResult> =
@@ -553,10 +570,12 @@ class ReaderTtsService : Service(), ReaderTtsEngine.Callback {
         activeUtteranceId = id
         activeUtteranceStarted = false
         armUtteranceWatchdog(id, PREPARATION_TIMEOUT_MILLIS, "声音生成超时，请重试")
+        val selectedEngine = requireNotNull(engine)
+        val segment = playbackSegment(activeQueue, activeQueueIndex, selectedEngine)
         val accepted = if (initialPlayback || !sessionHasStartedAudio) {
-            engine?.speak(id, queued.segment) { initialNextSegment(token, id) }
-        } else engine?.speak(id, queued.segment)
-        check(accepted == true) { "声音无法开始播放，请重试" }
+            selectedEngine.speak(id, segment) { initialNextSegment(token, id) }
+        } else selectedEngine.speak(id, segment)
+        check(accepted) { "声音无法开始播放，请重试" }
         refreshNotification()
     }
 

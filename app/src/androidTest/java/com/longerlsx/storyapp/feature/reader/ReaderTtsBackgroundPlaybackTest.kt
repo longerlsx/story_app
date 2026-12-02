@@ -381,6 +381,38 @@ class ReaderTtsBackgroundPlaybackTest {
     }
 
     @Test
+    fun aFailureAfterAudibleStartRejectsLateCompletionAndRetriesTheOriginalSentence() {
+        val sentence = "他推开窗，望了望山路，又把窗关上。"
+        val book = seedBook("in-sentence-failure", "后块失败", listOf("第1章" to "已经听完。" + sentence))
+        ActivityScenario.launch<MainActivity>(mainIntent()).use {
+            startPlaybackFor(book.id, book.title, 0, 5, "第1章")
+            val engine = engineHarness.awaitSpokenSegment(0, 5)
+            waitForPlaybackState(ReaderTtsSessionState.PLAYING)
+            val lateCompletion = engine.completionForCurrentUtterance()
+            engine.failCurrent("第二个小句合成失败")
+            waitForPlaybackState(ReaderTtsSessionState.FAILED)
+            engine.awaitDestroyed()
+            lateCompletion()
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            val saved = requireNotNull(runBlocking { application.listeningProgressStore.load(book.id) })
+            assertEquals(0, saved.chapterIndex)
+            assertEquals(5, saved.charOffset)
+            assertFalse(saved.completed)
+            application.readerTtsController.requestResumePlayback()
+            val retry = engineHarness.awaitSpokenSegment(0, 5, differentFrom = engine)
+            waitForPlaybackState(ReaderTtsSessionState.PLAYING)
+            assertEquals(sentence, retry.lastSpokenSegment?.spokenText)
+            assertEquals(5, runBlocking { application.listeningProgressStore.load(book.id) }?.charOffset)
+            retry.complete()
+            waitForPlaybackState(ReaderTtsSessionState.STOPPED_AT_BOOK_END)
+            retry.awaitDestroyed()
+            val end = requireNotNull(runBlocking { application.listeningProgressStore.load(book.id) })
+            assertTrue(end.completed)
+            assertEquals(5 + sentence.length, end.charOffset)
+        }
+    }
+
+    @Test
     fun nextChapterGenerationFailureKeepsTheCompletedBoundaryAndRetriesTheUnspokenChapter() {
         val book = seedBook("chapter-generation-failure", "跨章失败", listOf(
             "第1章" to "已经听完。", "第2章" to "这一章需要重试。", "第3章" to "不能跳到这里。",
@@ -1278,6 +1310,8 @@ private class ControlledReaderTtsEngine(
     }
 
     fun skipCurrent() = callback.onUtteranceSkipped(requireNotNull(activeUtteranceId))
+
+    fun failCurrent(message: String) = callback.onUtteranceError(requireNotNull(activeUtteranceId), message)
 
     fun skipForCurrentUtterance(): () -> Unit {
         val id = requireNotNull(activeUtteranceId)

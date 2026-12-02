@@ -2,6 +2,7 @@ package com.longerlsx.storyapp.feature.reader.tts
 
 object ReaderTtsSegmenter {
     private const val DEFAULT_MAX_CHUNK_CHARS = 80
+    private val shortReply = Regex("""["'“‘「『]*\p{L}{1,4}(?:[,，]\p{L}{1,3})?(?:[。！？!?]+|[.．])?["'”’」』]*""")
 
     fun segment(
         chapterIndex: Int,
@@ -61,7 +62,34 @@ object ReaderTtsSegmenter {
             }
             cursor = end
         }
+        for (index in 0 until segments.lastIndex) {
+            val current = segments[index]
+            val next = segments[index + 1]
+            if (current.endBoundary == ReaderTtsEndBoundary.PARAGRAPH &&
+                shortReplyPair(text, current.startCharOffset, current.endCharOffset, next.startCharOffset, next.endCharOffset)) {
+                segments[index] = current.copy(shortReplyPause = true)
+            }
+        }
         return segments
+    }
+
+    /** Use visible paragraph boundaries, including the text before a resumed source offset. */
+    internal fun shortReplyPair(text: String, start: Int, end: Int, nextStart: Int, nextEnd: Int): Boolean {
+        fun matches(from: Int, to: Int): Boolean {
+            val part = text.substring(from, to)
+            if (!shortReply.matches(part)) return false
+            val letters = part.codePoints().filter(Character::isLetter).toArray()
+            return letters.size in 1..4 && letters.all(Character::isIdeographic)
+        }
+        if (!matches(start, end) || !matches(nextStart, nextEnd)) return false
+        var before = start - 1
+        while (before >= 0 && text[before].isWhitespace() && !ReaderTtsTextSemantics.isParagraphSeparator(text[before])) before--
+        if (before >= 0 && !ReaderTtsTextSemantics.isParagraphSeparator(text[before])) return false
+        var after = nextEnd
+        while (after < text.length && text[after].isWhitespace() && !ReaderTtsTextSemantics.isParagraphSeparator(text[after])) after++
+        return (after == text.length || ReaderTtsTextSemantics.isParagraphSeparator(text[after])) &&
+            (end until nextStart).all { text[it].isWhitespace() } &&
+            (end until nextStart).any { ReaderTtsTextSemantics.isParagraphSeparator(text[it]) }
     }
 
     private data class Boundary(val end: Int, val kind: ReaderTtsEndBoundary)

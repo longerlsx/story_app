@@ -7,6 +7,17 @@ import org.junit.Test
 
 class ReaderTtsProsodyTest {
     @Test
+    fun onePreparedWaveformSupportsBothParagraphEndingsWithoutCuttingTheVoice() {
+        val source = ReaderSpeechAudio(FloatArray(130) + floatArrayOf(0.7f, -0.5f) + FloatArray(900), 1_000)
+        val paragraph = ReaderTtsProsody.prepare(source, ReaderTtsEndBoundary.PARAGRAPH)
+        assertEquals(752, paragraph.samples.size)
+        assertEquals(452, paragraph.shortReplyFrames)
+        assertArrayEquals(FloatArray(100) + floatArrayOf(0.7f, -0.5f) + FloatArray(350),
+            paragraph.samples.copyOf(paragraph.shortReplyFrames), 0f)
+        assertEquals(282, ReaderTtsProsody.prepare(source, ReaderTtsEndBoundary.WEAK).shortReplyFrames)
+    }
+
+    @Test
     fun boundaryBudgetsIncludeExistingLeadingAndTrailingSilenceInsteadOfAddingAnotherPause() {
         val voice = floatArrayOf(0.2f, -0.2f)
         val source = ReaderSpeechAudio(FloatArray(500) + voice + FloatArray(1_000), 1_000)

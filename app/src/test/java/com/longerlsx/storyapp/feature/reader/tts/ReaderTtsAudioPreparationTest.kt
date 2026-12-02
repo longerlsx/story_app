@@ -3,8 +3,10 @@ package com.longerlsx.storyapp.feature.reader.tts
 import com.longerlsx.storyapp.core.model.ReaderTtsSettings
 import com.longerlsx.storyapp.core.model.ReaderTtsTimerPreset
 import java.lang.ref.WeakReference
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -12,26 +14,317 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReaderTtsAudioPreparationTest {
-    private val ReaderPreparedAudio.samples get() = (this as ReaderSpeechAudio).samples
-    private val ReaderPreparedAudio.sampleRate get() = (this as ReaderSpeechAudio).sampleRate
+    private val ReaderSpeechAudio?.samples get() = requireNotNull(this).samples
+    private val ReaderSpeechAudio?.sampleRate get() = requireNotNull(this).sampleRate
     private val next = ReaderTtsSegment(2, 40, 44, "下一句话")
     private val settings = ReaderTtsSettings(voiceName = "male-a", speechRate = 1f)
+
+    private fun singleBlockPreparation(
+        scope: CoroutineScope,
+        isSilent: (ReaderTtsSegment) -> Boolean = { false },
+        onBufferChanged: (Long, Long) -> Unit = { _, _ -> },
+        generate: suspend (ReaderTtsSegment, ReaderTtsSettings) -> ReaderSpeechAudio?,
+    ) = ReaderTtsAudioPreparation(scope, isSilent, onBufferChanged) { segment, selected ->
+        ReaderAudioChunkSource { generate(segment, selected)?.let { ReaderAudioChunk(it, isLast = true) } }
+    }
+
+    private suspend fun ReaderTtsAudioPreparation.take(segment: ReaderTtsSegment, settings: ReaderTtsSettings) =
+        takeForPlayback(segment, settings, settings.speechRate)
+
+    private suspend fun ReaderTtsAudioPreparation.takeForPlayback(
+        segment: ReaderTtsSegment,
+        settings: ReaderTtsSettings,
+        rate: Float,
+        initialNextSegment: (suspend () -> ReaderTtsSegment?)? = null,
+    ): ReaderSpeechAudio? {
+        val stream = openForPlayback(segment, settings, rate, initialNextSegment) ?: return null
+        return try {
+            val chunk = requireNotNull(stream.peek())
+            check(chunk.isLast)
+            stream.releaseChunk()
+            chunk.audio
+        } finally {
+            stream.close()
+        }
+    }
+
+    @Test
+    fun takingPartlyGeneratedSpeechKeepsItsProducerAndOrderedBlocks() = runTest {
+        val nextReady = CompletableDeferred<Unit>()
+        val following = next.copy(spokenText = "随后读这句话")
+        val calls = mutableListOf<String>()
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+            var number = 0
+            ReaderAudioChunkSource {
+                number++
+                calls += "${segment.spokenText}/$number"
+                if (segment == next && number == 2) nextReady.await()
+                ReaderAudioChunk(ReaderSpeechAudio(floatArrayOf(number.toFloat()), 1_000), number == 3 || segment == following)
+            }
+        }
+        preparation.prepareUpcoming(listOf(next, following), settings)
+        runCurrent()
+        val stream = requireNotNull(preparation.openForPlayback(next, settings, 1f))
+        val heard = mutableListOf<Float>()
+        heard += requireNotNull(stream.peek()).audio.samples.single()
+        stream.releaseChunk()
+        assertNull(stream.peek())
+        nextReady.complete(Unit)
+        runCurrent()
+        repeat(2) {
+            heard += requireNotNull(stream.peek()).audio.samples.single()
+            stream.releaseChunk()
+        }
+        stream.close()
+        assertEquals(listOf(1f, 2f, 3f), heard)
+        assertEquals(listOf("下一句话/1", "下一句话/2", "下一句话/3", "随后读这句话/1"), calls)
+    }
+
+    @Test
+    fun tinyHeadWaitsForItsNeighborEvenWhenObsoleteNativeWorkIsStillReturning() = runTest {
+        val obsolete = next.copy(spokenText = "已被屏蔽的后句")
+        val following = next.copy(spokenText = "现在应该朗读的下一句长正文。")
+        val oldNativeReturn = CompletableDeferred<Unit>()
+        val nextChunkReady = CompletableDeferred<Unit>()
+        val calls = mutableListOf<ReaderTtsSegment>()
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
+            calls += segment
+            if (segment == obsolete) withContext(NonCancellable) { oldNativeReturn.await() }
+            if (segment == following) nextChunkReady.await()
+            ReaderSpeechAudio(floatArrayOf(1f), 1_000)
+        }
+        preparation.prepareUpcoming(listOf(next, obsolete), settings)
+        runCurrent()
+        assertEquals(listOf(next, obsolete), calls)
+        val startup = async { preparation.takeForPlayback(next, settings, 1f) { following } }
+        runCurrent()
+        val returnedBehindOldWorker = startup.isCompleted
+        oldNativeReturn.complete(Unit)
+        runCurrent()
+        val returnedBeforeNewPcm = startup.isCompleted
+        nextChunkReady.complete(Unit)
+        assertEquals(1, startup.await().samples.size)
+        assertFalse("The old inference is still occupying the producer", returnedBehindOldWorker)
+        assertFalse("The admitted replacement has not supplied its first block", returnedBeforeNewPcm)
+        assertEquals(listOf(next, obsolete, following), calls)
+    }
+
+    @Test
+    fun tinyHeadWaitsOnlyForTheFirstFutureChunkAndAMultiblockHeadSkipsTheBarrier() = runTest {
+        val future = next.copy(spokenText = "这是一句很长很长的后续正文。")
+        val tail = CompletableDeferred<Unit>()
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+            var first = true
+            ReaderAudioChunkSource {
+                val last = segment == next || !first
+                if (!first) tail.await()
+                first = false
+                ReaderAudioChunk(ReaderSpeechAudio(floatArrayOf(1f), 1_000), last)
+            }
+        }
+        val starting = async { requireNotNull(preparation.openForPlayback(next, settings, 1f) { future }) }
+        runCurrent()
+        assertTrue("The neighbor's second inference must not delay the first voice", starting.isCompleted)
+        starting.await().close()
+        val long = requireNotNull(preparation.openForPlayback(future, settings, 1f) {
+            error("A multi-block head must start as soon as its own first block is ready")
+        })
+        assertFalse(requireNotNull(long.peek()).isLast)
+        long.releaseChunk()
+        tail.complete(Unit)
+        runCurrent()
+        assertTrue(requireNotNull(long.peek()).isLast)
+        long.releaseChunk()
+        long.close()
+    }
+
+    private fun threeBlockPreparation(
+        scope: CoroutineScope,
+        first: ReaderSpeechAudio = ReaderSpeechAudio(floatArrayOf(1f), 1_000),
+        beforeBlock: suspend (ReaderTtsSegment, Int) -> Unit,
+    ) = ReaderTtsAudioPreparation(scope) { segment, _ ->
+        var number = 0
+        ReaderAudioChunkSource {
+            beforeBlock(segment, ++number)
+            val audio = if (number == 1) first else ReaderSpeechAudio(floatArrayOf(number.toFloat()), 1_000)
+            ReaderAudioChunk(audio, isLast = number == 3)
+        }
+    }
+
+    @Test
+    fun twoTimesInitialShortFirstBlockWaitsForSecondButNotThird() = runTest {
+        val second = CompletableDeferred<Unit>()
+        val third = CompletableDeferred<Unit>()
+        val prep = threeBlockPreparation(backgroundScope) { _, number ->
+            if (number == 2) second.await()
+            if (number == 3) third.await()
+        }
+        val starting = async { requireNotNull(prep.openForPlayback(next, settings, 2f) {
+            error("This guard needs audio from the current sentence only")
+        }) }
+        runCurrent()
+        val returnedBeforeSecond = starting.isCompleted
+        second.complete(Unit)
+        runCurrent()
+        assertTrue("The third call cannot hold up startup", starting.isCompleted)
+        val stream = starting.await()
+        assertEquals(1f, requireNotNull(stream.peek()).audio.samples.single(), 0f)
+        stream.releaseChunk()
+        assertEquals(2f, requireNotNull(stream.peek()).audio.samples.single(), 0f)
+        stream.close()
+        assertFalse("The short first block needs the next block buffered before playback", returnedBeforeSecond)
+    }
+
+    @Test
+    fun naturalHandoffsSlowerStartsAndLongOrMemoryBoundFirstBlocksKeepImmediateStartup() = runTest {
+        suspend fun checkStart(rate: Float, initial: Boolean, first: ReaderSpeechAudio) {
+            val second = CompletableDeferred<Unit>()
+            val prep = threeBlockPreparation(backgroundScope, first) { _, number -> if (number == 2) second.await() }
+            val initialNext: (suspend () -> ReaderTtsSegment?)? = if (initial) ({ null }) else null
+            val starting = async { requireNotNull(prep.openForPlayback(next, settings, rate, initialNext)) }
+            runCurrent()
+            assertTrue("initial=$initial rate=$rate frames=${first.samples.size}", starting.isCompleted)
+            val stream = starting.await()
+            stream.releaseChunk()
+            second.complete(Unit)
+            runCurrent()
+            assertEquals(2f, requireNotNull(stream.peek()).audio.samples.single(), 0f)
+            stream.close()
+        }
+        val tiny = ReaderSpeechAudio(floatArrayOf(1f), 1_000)
+        checkStart(1.45f, true, tiny)
+        checkStart(2f, false, tiny)
+        checkStart(2f, true, ReaderSpeechAudio(FloatArray(4_000), 1_000)) // Exactly 2 s at playback speed.
+        checkStart(2f, true, ReaderSpeechAudio(FloatArray(2_097_152), 2_000_000)) // Owns all 8 MiB.
+    }
+
+    @Test
+    fun twoTimesStartupWaitingForSecondChunkExitsOnFailureReplacementAndCancellation() = runTest {
+        val failNow = CompletableDeferred<Unit>()
+        val prep = threeBlockPreparation(backgroundScope) { _, number ->
+            if (number == 2) {
+                failNow.await()
+                error("second block failed")
+            }
+        }
+        val failed = async { runCatching { prep.openForPlayback(next, settings, 2f) { null } } }
+        runCurrent()
+        failNow.complete(Unit)
+        runCurrent()
+        assertEquals("second block failed", failed.await().exceptionOrNull()?.message)
+
+        val held = threeBlockPreparation(backgroundScope) { segment, number ->
+            if (segment == next && number == 2) awaitCancellation()
+        }
+        val old = async { runCatching { held.openForPlayback(next, settings, 2f) { null } } }
+        runCurrent()
+        val replacement = next.copy(spokenText = "屏蔽后的当前正文。")
+        requireNotNull(held.openForPlayback(replacement, settings, 2f) { null }).close()
+        assertTrue(old.await().exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        var opened = false
+        val stopped = launch {
+            held.openForPlayback(next, settings, 2f) { null }
+            opened = true
+        }
+        runCurrent()
+        stopped.cancelAndJoin()
+        assertFalse(opened)
+    }
+
+    @Test
+    fun shorterEligibleTailRefillsTheTwelveSecondWindowFromTheSameCachedAudio() = runTest {
+        val candidates = listOf("拿来。", "走吧。", "好。").map { next.copy(spokenText = it) }
+        val generated = mutableListOf<String>()
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
+            generated += segment.spokenText
+            ReaderSpeechAudio(FloatArray(6_100), 1_000, shortReplyFrames = 5_800)
+        }
+        preparation.prepareUpcoming(candidates, settings)
+        runCurrent()
+        assertEquals(listOf("拿来。", "走吧。"), generated)
+        preparation.prepareUpcoming(candidates.mapIndexed { i, segment -> segment.copy(shortReplyPause = i == 1) },
+            settings, retainMatchingTail = true)
+        runCurrent()
+        assertEquals("12.2 s becomes 11.9 s so the third reply is admitted", listOf("拿来。", "走吧。", "好。"), generated)
+    }
+
+    @Test
+    fun currentSentenceLargerThanTheByteLimitReleasesConsumedChunksAndFinishes() = runTest {
+        val snapshots = mutableListOf<Long>()
+        var generated = 0
+        val preparation = ReaderTtsAudioPreparation(backgroundScope,
+            onBufferChanged = { bytes, _ -> snapshots += bytes }) { _, _ ->
+            ReaderAudioChunkSource {
+                generated++
+                ReaderAudioChunk(ReaderSpeechAudio(FloatArray(786_432), 1_000_000), isLast = generated == 4)
+            }
+        }
+        val stream = requireNotNull(preparation.openForPlayback(next, settings, 1f))
+        runCurrent()
+        assertEquals("Only the third 3 MiB block crosses the 8 MiB limit", 3, generated)
+        assertEquals(9L * 1024 * 1024, snapshots.last())
+        repeat(4) { index ->
+            assertEquals(index == 3, requireNotNull(stream.peek()).isLast)
+            stream.releaseChunk()
+            runCurrent()
+        }
+        assertEquals(4, generated)
+        assertEquals(9L * 1024 * 1024, snapshots.max())
+        assertEquals(0L, snapshots.last())
+        stream.close()
+    }
+
+    @Test
+    fun currentFailureAfterFirstChunkCancelsTheTailAndExplicitRetryGeneratesFromTheBeginning() = runTest {
+        val failNow = CompletableDeferred<Unit>()
+        var attempts = 0
+        val calls = mutableListOf<Pair<Int, Int>>()
+        val preparation = ReaderTtsAudioPreparation(backgroundScope) { _, _ ->
+            val attempt = ++attempts
+            var number = 0
+            ReaderAudioChunkSource {
+                calls += attempt to ++number
+                if (attempt == 1 && number == 2) {
+                    failNow.await()
+                    error("second block failed")
+                }
+                ReaderAudioChunk(ReaderSpeechAudio(floatArrayOf(number.toFloat()), 1_000), number == 3)
+            }
+        }
+        val failed = requireNotNull(preparation.openForPlayback(next, settings, 1f))
+        assertEquals(1f, requireNotNull(failed.peek()).audio.samples.single(), 0f)
+        failed.releaseChunk()
+        failNow.complete(Unit)
+        runCurrent()
+        assertEquals("second block failed", runCatching { failed.peek() }.exceptionOrNull()?.message)
+        failed.close()
+        val retry = requireNotNull(preparation.openForPlayback(next, settings, 1f))
+        runCurrent()
+        repeat(3) { index ->
+            assertEquals(index + 1f, requireNotNull(retry.peek()).audio.samples.single(), 0f)
+            retry.releaseChunk()
+        }
+        retry.close()
+        assertEquals(listOf(1 to 1, 1 to 2, 2 to 1, 2 to 2, 2 to 3), calls)
+    }
 
     @Test
     fun undoWhileTheSameSentencePlaysReusesBothTheReadyAdAndTheFollowingPcm() = runTest {
         val ad = next.copy(spokenText = "广告。")
         val story = next.copy(spokenText = "乙句。")
         val generated = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             generated += segment.spokenText
             ReaderSpeechAudio(floatArrayOf(0.5f), 22_050)
         }
@@ -52,7 +345,7 @@ class ReaderTtsAudioPreparationTest {
         val story = next.copy(spokenText = "乙句。")
         val generated = mutableListOf<String>()
         val adPcm = ReaderSpeechAudio(FloatArray(14_000), 1_000)
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             generated += segment.spokenText
             if (segment == ad) adPcm else ReaderSpeechAudio(FloatArray(100), 1_000)
         }
@@ -74,7 +367,7 @@ class ReaderTtsAudioPreparationTest {
         val ad = next.copy(spokenText = "广告。")
         val story = next.copy(spokenText = "乙句。")
         var generatedAds = 0
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             if (segment == ad) generatedAds++
             ReaderSpeechAudio(FloatArray(100), 1_000)
         }
@@ -100,7 +393,7 @@ class ReaderTtsAudioPreparationTest {
         val story = next.copy(spokenText = "乙句。")
         val continuation = next.copy(spokenText = "后文。")
         val generated = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             generated += segment.spokenText
             val samples = when (segment) {
                 ad -> 1_000_000
@@ -122,7 +415,7 @@ class ReaderTtsAudioPreparationTest {
     @Test
     fun ordinaryWindowReplacementStopAndVoiceChangeCannotReviveRemovedPcm() = runTest {
         val generated = mutableListOf<String?>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { _, selected ->
+        val preparation = singleBlockPreparation(backgroundScope) { _, selected ->
             generated += selected.voiceName
             ReaderSpeechAudio(floatArrayOf(1f), 1_000)
         }
@@ -145,11 +438,54 @@ class ReaderTtsAudioPreparationTest {
     }
 
     @Test
+    fun fullDistantSuffixMakesRoomForRestoredNearSpeechBeforeCurrentPlaybackEnds() = runTest {
+        val current = next.copy(spokenText = "正文甲")
+        val near = next.copy(spokenText = "撤销后恢复的正文乙")
+        val far = next.copy(spokenText = "很远的丙句")
+        val calls = mutableListOf<String>()
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
+            calls += segment.spokenText
+            ReaderSpeechAudio(FloatArray(if (segment == far) 2_097_153 else 100), 1_000_000)
+        }
+        preparation.prepareUpcoming(listOf(current, far), settings)
+        runCurrent()
+        val playing = requireNotNull(preparation.openForPlayback(current, settings, 1f))
+        preparation.prepareUpcoming(listOf(near, far), settings, afterRuleEdit = true)
+        runCurrent()
+        assertTrue("The distant reserve cannot supply the newly restored earlier line", near.spokenText in calls)
+        playing.releaseChunk()
+        playing.close()
+        assertEquals(100, preparation.take(near, settings).samples.size)
+        assertEquals(2_097_153, preparation.take(far, settings).samples.size)
+    }
+
+    @Test
+    fun tinyHeadThatOwnsTheEntireByteBudgetCanStartBeforeItsNeighbor() = runTest {
+        val following = next.copy(spokenText = "这是一句远长于开头的后续段落。")
+        var followingCalls = 0
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
+            if (segment == next) ReaderSpeechAudio(FloatArray(2_097_153), 2_000_000) else {
+                followingCalls++
+                ReaderSpeechAudio(floatArrayOf(1f), 1_000)
+            }
+        }
+        val starting = async { requireNotNull(preparation.openForPlayback(next, settings, 1f) { following }) }
+        runCurrent()
+        assertTrue("The neighbor cannot be admitted until these frames are written", starting.isCompleted)
+        assertEquals(0, followingCalls)
+        val head = starting.await()
+        head.releaseChunk()
+        runCurrent()
+        assertEquals(1, followingCalls)
+        head.close()
+    }
+
+    @Test
     fun aRestoredMissingHeadAheadOfAFullCacheCannotDeadlockStartupLookahead() = runTest {
         val head = next.copy(spokenText = "甲。")
         val restored = next.copy(spokenText = "这是撤销后重新出现的一句话。")
         val tail = next.copy(spokenText = "乙。")
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             ReaderSpeechAudio(FloatArray(if (segment == tail) 2_097_153 else 100), 22_050)
         }
         preparation.prepareUpcoming(listOf(head, tail), settings)
@@ -173,7 +509,7 @@ class ReaderTtsAudioPreparationTest {
         val candidates = listOf(next, following, later)
         val generated = mutableListOf<Pair<String, Float>>()
         val firstPcm = ReaderSpeechAudio(FloatArray(13_000), 1_000)
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, chosen ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, chosen ->
             generated += segment.spokenText to chosen.speechRate
             if (segment == next) firstPcm else ReaderSpeechAudio(FloatArray(5_000), 1_000)
         }
@@ -193,7 +529,7 @@ class ReaderTtsAudioPreparationTest {
     fun twoShortQuestionsDoNotBlockPreparationOfTheLongAnswer() = runTest {
         val questionsAndAnswer = listOf("怎么样？", "还能入口吗？", "很微妙的感觉。").map { next.copy(spokenText = it) }
         val generated = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             generated += segment.spokenText
             ReaderSpeechAudio(FloatArray(if (segment == questionsAndAnswer.last()) 11_015 else 1_000), 1_000)
         }
@@ -206,7 +542,7 @@ class ReaderTtsAudioPreparationTest {
     fun slidingPreparationWindowReleasesConsumedPcmWhileKeepingReadySuccessors() = runTest {
         val segments = List(66) { index -> next.copy(spokenText = "第${index}句正文") }
         val generated = mutableListOf<WeakReference<FloatArray>>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { _, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { _, _ ->
             val samples = FloatArray(16_384).also { it[0] = generated.size.toFloat() }
             generated += WeakReference(samples)
             ReaderSpeechAudio(samples, 22_050)
@@ -240,7 +576,7 @@ class ReaderTtsAudioPreparationTest {
     fun preparingTheKnownHeadWhileLoadingAChapterKeepsItsAlreadyReadyTail() = runTest {
         val tail = next.copy(spokenText = "邻章正文。")
         val generated = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             generated += segment.spokenText
             ReaderSpeechAudio(floatArrayOf(0.5f), 22_050)
         }
@@ -259,7 +595,7 @@ class ReaderTtsAudioPreparationTest {
         val restored = next.copy(spokenText = "恢复的广告。")
         val neighbor = next.copy(chapterIndex = 3, spokenText = "邻章。")
         val generated = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             generated += segment.spokenText
             ReaderSpeechAudio(floatArrayOf(1f), 22_050)
         }
@@ -280,9 +616,9 @@ class ReaderTtsAudioPreparationTest {
         val silentAgain = silent.copy(startCharOffset = 50)
         val audible = next.copy(spokenText = "这是一句远长于开头的真实正文。")
         var audibleCalls = 0
-        val preparation = ReaderTtsAudioPreparation(backgroundScope, isSilent = { it.spokenText == "🙂" }) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope, isSilent = { it.spokenText == "🙂" }) { segment, _ ->
             when (segment.spokenText) {
-                "🙂" -> ReaderSkippedAudio
+                "🙂" -> null
                 audible.spokenText -> {
                     audibleCalls++
                     ReaderSpeechAudio(FloatArray(8_000), 1_000)
@@ -294,8 +630,8 @@ class ReaderTtsAudioPreparationTest {
         assertEquals(1, audibleCalls)
         preparation.prepareUpcoming(listOf(silent, silentAgain, audible), settings)
         runCurrent()
-        assertSame(ReaderSkippedAudio, preparation.take(silent, settings))
-        assertSame(ReaderSkippedAudio, preparation.take(silentAgain, settings))
+        assertNull(preparation.take(silent, settings))
+        assertNull(preparation.take(silentAgain, settings))
         assertEquals(8_000, preparation.take(audible, settings).samples.size)
         assertEquals("Silent source consumption must not evict and regenerate the startup buffer", 1, audibleCalls)
     }
@@ -305,7 +641,7 @@ class ReaderTtsAudioPreparationTest {
         val literal = next.copy(spokenText = "# 键。", decorationAlreadyClassified = true)
         val heading = literal.copy(decorationAlreadyClassified = false)
         val frontend = ReaderTtsChineseFrontend("井号键。".codePoints().toArray().toSet())
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             val text = (frontend.prepare(segment) as ReaderTtsPreparedText.Speech).text
             ReaderSpeechAudio(floatArrayOf(if (text.contains("井号")) 1f else 2f), 22_050)
         }
@@ -317,16 +653,16 @@ class ReaderTtsAudioPreparationTest {
     @Test
     fun unreadablePreparedUnitIsConsumedWithoutStartupLookahead() = runTest {
         var calls = 0
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { _, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { _, _ ->
             calls++
-            ReaderSkippedAudio
+            null
         }
         preparation.prepareNext(next, settings)
         runCurrent()
         val result = preparation.takeForPlayback(next, settings, 1.3f) {
             error("A skipped unit must not use the tiny-audio startup barrier")
         }
-        assertSame(ReaderSkippedAudio, result)
+        assertNull(result)
         assertEquals(1, calls)
     }
 
@@ -334,13 +670,13 @@ class ReaderTtsAudioPreparationTest {
     fun skippedPrefetchKeepsTheFollowingReadableAudioAvailable() = runTest {
         val following = next.copy(spokenText = "继续读这句话。")
         var calls = 0
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             calls++
-            if (segment == next) ReaderSkippedAudio else ReaderSpeechAudio(floatArrayOf(0.5f), 22_050)
+            if (segment == next) null else ReaderSpeechAudio(floatArrayOf(0.5f), 22_050)
         }
         preparation.prepareUpcoming(listOf(next, following), settings)
         runCurrent()
-        assertSame(ReaderSkippedAudio, preparation.take(next, settings))
+        assertNull(preparation.take(next, settings))
         assertArrayEquals(floatArrayOf(0.5f), preparation.take(following, settings).samples, 0f)
         assertEquals(2, calls)
     }
@@ -352,7 +688,7 @@ class ReaderTtsAudioPreparationTest {
         assertEquals("100", modelTail.spokenText)
         assertEquals("100", quantity.spokenText)
         val readings = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             val reading = ReaderTtsChineseNumberNormalizer.normalize(segment)
             readings += reading
             ReaderSpeechAudio(floatArrayOf(if (reading == "一零零") 1f else 2f), 22_050)
@@ -369,7 +705,7 @@ class ReaderTtsAudioPreparationTest {
         val following = next.copy(chapterIndex = 3, spokenText = "他推开窗，看见远处的山林和清晨的薄雾。")
         val followingReady = CompletableDeferred<Unit>()
         val generated = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             generated += segment.spokenText
             if (segment == following) followingReady.await()
             ReaderSpeechAudio(FloatArray(if (segment == first) 950 else 8_000), 1_000)
@@ -388,7 +724,7 @@ class ReaderTtsAudioPreparationTest {
 
     @Test
     fun ordinaryInitialAudioDoesNotEvenLoadTheFollowingChapter() = runTest {
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { _, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { _, _ ->
             ReaderSpeechAudio(FloatArray(8_000), 1_000)
         }
         val audio = preparation.takeForPlayback(next, settings, 2f) {
@@ -403,7 +739,7 @@ class ReaderTtsAudioPreparationTest {
         val later = next.copy(spokenText = "再往后的下一段。")
         val followingReady = CompletableDeferred<Unit>()
         val generated = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             generated += segment.spokenText
             if (segment == following) followingReady.await()
             ReaderSpeechAudio(FloatArray(950), 1_000)
@@ -430,7 +766,7 @@ class ReaderTtsAudioPreparationTest {
         val following = next.copy(spokenText = "这是一句比开头长得多的后续正文。")
         val ready = CompletableDeferred<Unit>()
         val generated = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             generated += segment.spokenText
             if (segment == following) ready.await()
             ReaderSpeechAudio(FloatArray(3_000), 1_000)
@@ -452,7 +788,7 @@ class ReaderTtsAudioPreparationTest {
         val following = next.copy(spokenText = "这是一句比开头长得多的后续正文。")
         var followingCancelled = false
         var headReleased = false
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             if (segment == following) {
                 try { awaitCancellation() } finally { followingCancelled = true }
             }
@@ -474,7 +810,7 @@ class ReaderTtsAudioPreparationTest {
     @Test
     fun failedStartupPrefetchStillPlaysTheHeadAndReportsFailureWhenFollowingAudioIsTaken() = runTest {
         val following = next.copy(spokenText = "这是一句比开头长得多的后续正文。")
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             if (segment == following) error("following synthesis failed")
             ReaderSpeechAudio(FloatArray(950), 1_000)
         }
@@ -488,7 +824,7 @@ class ReaderTtsAudioPreparationTest {
         val started = mutableListOf<String>()
         val second = next.copy(spokenText = "再下一句话")
         val third = next.copy(spokenText = "还没到这句")
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             started += segment.spokenText
             if (segment.spokenText == next.spokenText) firstReady.await()
             ReaderSpeechAudio(floatArrayOf(if (segment.spokenText == next.spokenText) 0.25f else 0.5f), 24_000)
@@ -507,24 +843,24 @@ class ReaderTtsAudioPreparationTest {
     }
 
     @Test
-    fun atMostEightAudibleCandidatesArePreparedAndPartialChapterUpdatesKeepTheirTail() = runTest {
+    fun atMostTwentyFourAudibleCandidatesArePreparedAndPartialChapterUpdatesKeepTheirTail() = runTest {
         val silent = next.copy(spokenText = "🙂")
-        val candidates = List(10) { next.copy(spokenText = "第${it}句") }
+        val candidates = List(26) { next.copy(spokenText = "第${it}句") }
         val generated = mutableListOf<ReaderTtsSegment>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope, isSilent = { it == silent }) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope, isSilent = { it == silent }) { segment, _ ->
             generated += segment
             ReaderSpeechAudio(floatArrayOf(0.5f), 24_000)
         }
         preparation.prepareUpcoming(listOf(silent) + candidates, settings)
         runCurrent()
-        assertEquals(candidates.take(8), generated)
+        assertEquals(candidates.take(24), generated)
         preparation.prepareUpcoming(candidates.take(3), settings, retainMatchingTail = true)
         runCurrent()
-        assertSame(ReaderSkippedAudio, preparation.take(silent, settings))
+        assertNull(preparation.take(silent, settings))
         preparation.take(candidates.first(), settings)
         preparation.prepareUpcoming(candidates.drop(1), settings)
         runCurrent()
-        assertEquals(candidates.take(9), generated)
+        assertEquals(candidates.take(25), generated)
     }
 
     @Test
@@ -532,7 +868,7 @@ class ReaderTtsAudioPreparationTest {
         val candidates = List(3) { next.copy(spokenText = "第${it}句") }
         val generated = mutableListOf<ReaderTtsSegment>()
         val snapshots = mutableListOf<Pair<Long, Long>>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope,
+        val preparation = singleBlockPreparation(backgroundScope,
             onBufferChanged = { bytes, largest -> snapshots += bytes to largest }) { segment, _ ->
             generated += segment
             // A high fixture sample rate keeps duration below the target to isolate the byte limit.
@@ -556,7 +892,7 @@ class ReaderTtsAudioPreparationTest {
         val repeated = next.copy(chapterIndex = 3, startCharOffset = 0, endCharOffset = 4)
         val later = next.copy(chapterIndex = 3, startCharOffset = 4, endCharOffset = 8, spokenText = "后面的句子")
         val generatedAt = mutableListOf<Pair<Int, Int>>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             generatedAt += segment.chapterIndex to segment.startCharOffset
             ReaderSpeechAudio(floatArrayOf(generatedAt.size / 4f), 24_000)
         }
@@ -579,7 +915,7 @@ class ReaderTtsAudioPreparationTest {
         val ready = CompletableDeferred<Unit>()
         var takenCancelled = false
         val started = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             started += segment.spokenText
             if (segment.spokenText == next.spokenText) {
                 try {
@@ -612,7 +948,7 @@ class ReaderTtsAudioPreparationTest {
     fun matchingPendingAudioIsGeneratedOnceDespiteDifferentLocationPitchAndTimer() = runTest {
         val ready = CompletableDeferred<Unit>()
         var calls = 0
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { _, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { _, _ ->
             calls++
             ready.await()
             ReaderSpeechAudio(floatArrayOf(0.25f, -0.5f), 24_000)
@@ -639,7 +975,7 @@ class ReaderTtsAudioPreparationTest {
     fun differentVoiceCancelsOldPreparationAndReturnsTheRequestedSound() = runTest {
         var oldCancelled = false
         val obsoleteStarted = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, chosen ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, chosen ->
             if (chosen.voiceName == settings.voiceName) {
                 obsoleteStarted += segment.spokenText
                 try {
@@ -662,7 +998,7 @@ class ReaderTtsAudioPreparationTest {
 
     @Test
     fun differentTextIsNeverReplacedByAlreadyPreparedAudio() = runTest {
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             ReaderSpeechAudio(floatArrayOf(if (segment.spokenText == "另一句话") 0.5f else -0.5f), 24_000)
         }
         preparation.prepareNext(next, settings)
@@ -677,7 +1013,7 @@ class ReaderTtsAudioPreparationTest {
     fun changingSpeedAcrossTheChapterBoundaryKeepsBothNaturalRateSegments() = runTest {
         val nextChapter = ReaderTtsSegment(3, 0, 4, "新的章节")
         val generated = mutableListOf<Pair<Int, Float>>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, selected ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, selected ->
             generated += segment.chapterIndex to selected.speechRate
             ReaderSpeechAudio(floatArrayOf(selected.speechRate / 4f), 24_000)
         }
@@ -697,7 +1033,7 @@ class ReaderTtsAudioPreparationTest {
     fun replacingOrClearingNextAudioCancelsTheSupersededWork() = runTest {
         val started = mutableListOf<String>()
         val cancelled = mutableListOf<String>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             started += segment.spokenText
             try {
                 awaitCancellation()
@@ -720,7 +1056,7 @@ class ReaderTtsAudioPreparationTest {
     @Test
     fun cancellingTheConsumerStopsGenerationEvenAfterItTookThePendingTask() = runTest {
         var cancelled = false
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { _, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { _, _ ->
             try {
                 awaitCancellation()
             } finally {
@@ -741,7 +1077,7 @@ class ReaderTtsAudioPreparationTest {
     @Test
     fun cancellingTheConsumerAlsoStopsAnUnpreparedCurrentSentence() = runTest {
         var cancelled = false
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { _, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { _, _ ->
             try {
                 awaitCancellation()
             } finally {
@@ -761,7 +1097,7 @@ class ReaderTtsAudioPreparationTest {
         val failure = IllegalStateException("local synthesis failed")
         val later = next.copy(spokenText = "故障之后的正文")
         val generated = mutableListOf<ReaderTtsSegment>()
-        val preparation = ReaderTtsAudioPreparation(backgroundScope) { segment, _ ->
+        val preparation = singleBlockPreparation(backgroundScope) { segment, _ ->
             generated += segment
             if (segment == next) throw failure
             ReaderSpeechAudio(floatArrayOf(0.5f), 24_000)

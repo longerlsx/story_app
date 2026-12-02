@@ -10,6 +10,11 @@ interface ReaderTtsEngine {
     /** Read-only content check for bounded startup lookahead; never synthesizes or consumes. */
     fun hasSpeech(segment: ReaderTtsSegment): Boolean = true
 
+    fun canReadShortReply(segment: ReaderTtsSegment): Boolean = true
+
+    /** Rule edits may change the next paragraph before the current ending is written. */
+    fun updateShortReplyPause(utteranceId: String, enabled: Boolean) = Unit
+
     fun speak(
         utteranceId: String,
         segment: ReaderTtsSegment,
