@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "cppjieba/Jieba.hpp"
+#include "cppjieba/QuerySegment.hpp"
 
 namespace {
 // All text reaching this boundary is BMP Chinese/punctuation. Modified UTF-8
@@ -18,9 +18,24 @@ std::string readString(JNIEnv* env, jstring value) {
     return result;
 }
 
-cppjieba::Jieba& reader(jlong handle) {
+// The speech frontend uses these two segmenters. Constructing Jieba itself
+// also parses keyword-extraction dictionaries during every cold start.
+struct ReaderSegmenter {
+    explicit ReaderSegmenter(const std::string& path)
+        : dictionary(path + "jieba.dict.utf8", path + "user.dict.utf8"),
+          model(path + "hmm_model.utf8"),
+          tagger(&dictionary, &model),
+          search(&dictionary, &model) {}
+
+    cppjieba::DictTrie dictionary;
+    cppjieba::HMMModel model;
+    cppjieba::MixSegment tagger;
+    cppjieba::QuerySegment search;
+};
+
+ReaderSegmenter& reader(jlong handle) {
     if (handle == 0) throw std::runtime_error("Chinese frontend is closed");
-    return *reinterpret_cast<cppjieba::Jieba*>(handle);
+    return *reinterpret_cast<ReaderSegmenter*>(handle);
 }
 
 void reportError(JNIEnv* env, const char* message) {
@@ -54,12 +69,10 @@ Java_com_longerlsx_storyapp_feature_reader_tts_MnnChineseJieba_nativeCreate(
     JNIEnv* env, jobject, jstring directory) {
     try {
         const std::string path = readString(env, directory) + "/";
-        for (const auto* name : {"jieba.dict.utf8", "hmm_model.utf8", "user.dict.utf8", "idf.utf8", "stop_words.utf8"}) {
+        for (const auto* name : {"jieba.dict.utf8", "hmm_model.utf8", "user.dict.utf8"}) {
             if (!std::ifstream(path + name).good()) throw std::runtime_error("Missing Chinese segmentation dictionary");
         }
-        auto instance = std::make_unique<cppjieba::Jieba>(
-            path + "jieba.dict.utf8", path + "hmm_model.utf8", path + "user.dict.utf8",
-            path + "idf.utf8", path + "stop_words.utf8");
+        auto instance = std::make_unique<ReaderSegmenter>(path);
         return reinterpret_cast<jlong>(instance.release());
     } catch (const std::exception& error) { reportError(env, error.what()); }
     catch (...) { reportError(env, "Chinese frontend initialization failed"); }
@@ -71,7 +84,7 @@ Java_com_longerlsx_storyapp_feature_reader_tts_MnnChineseJieba_nativeTag(
     JNIEnv* env, jobject, jlong handle, jstring input) {
     try {
         std::vector<std::pair<std::string, std::string>> tagged;
-        reader(handle).Tag(readString(env, input), tagged);
+        reader(handle).tagger.Tag(readString(env, input), tagged);
         std::vector<std::string> result;
         result.reserve(tagged.size());
         for (const auto& item : tagged) result.emplace_back(item.first + "\t" + item.second);
@@ -86,7 +99,7 @@ Java_com_longerlsx_storyapp_feature_reader_tts_MnnChineseJieba_nativeCutForSearc
     JNIEnv* env, jobject, jlong handle, jstring input) {
     try {
         std::vector<std::string> result;
-        reader(handle).CutForSearch(readString(env, input), result, true);
+        reader(handle).search.Cut(readString(env, input), result, true);
         return strings(env, result);
     } catch (const std::exception& error) { reportError(env, error.what()); }
     catch (...) { reportError(env, "Chinese search segmentation failed"); }
@@ -96,5 +109,5 @@ Java_com_longerlsx_storyapp_feature_reader_tts_MnnChineseJieba_nativeCutForSearc
 extern "C" JNIEXPORT void JNICALL
 Java_com_longerlsx_storyapp_feature_reader_tts_MnnChineseJieba_nativeRelease(
     JNIEnv*, jobject, jlong handle) {
-    delete reinterpret_cast<cppjieba::Jieba*>(handle);
+    delete reinterpret_cast<ReaderSegmenter*>(handle);
 }
