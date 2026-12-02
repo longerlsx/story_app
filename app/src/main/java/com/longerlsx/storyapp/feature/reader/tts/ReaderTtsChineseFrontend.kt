@@ -10,7 +10,18 @@ internal sealed interface ReaderTtsPreparedText {
     data object NoSpeech : ReaderTtsPreparedText
 }
 
+internal fun pronunciationAlias(codePoint: Int): Int = when (codePoint) {
+    '嗯'.code -> '恩'.code
+    '呣'.code -> '母'.code
+    else -> codePoint
+}
+
 internal class ReaderTtsChineseFrontend(private val supportedCodePoints: Set<Int>) {
+    /** Called only for a structurally eligible, 1–4 character reply. */
+    fun canReadShortReply(segment: ReaderTtsSegment): Boolean = segment.spokenText.codePoints()
+        .filter { Character.isIdeographic(it) }
+        .allMatch { pronunciationAlias(it) in supportedCodePoints }
+
     fun prepare(segment: ReaderTtsSegment): ReaderTtsPreparedText {
         val normalized = ReaderTtsChineseNumberNormalizer.normalize(segment)
         val silentRanges = if (segment.decorationAlreadyClassified) emptyList()
@@ -34,7 +45,7 @@ internal class ReaderTtsChineseFrontend(private val supportedCodePoints: Set<Int
             previousWasLetter = false
         }
         fun appendReadable(original: Int) {
-            val codePoint = if (original in 'A'.code..'Z'.code) original + 32 else original
+            val codePoint = if (original in 'A'.code..'Z'.code) original + 32 else pronunciationAlias(original)
             if (codePoint !in supportedCodePoints) {
                 if (codePoint > 0x7f) {
                     val decomposed = Normalizer.normalize(String(Character.toChars(codePoint)), Normalizer.Form.NFKD)

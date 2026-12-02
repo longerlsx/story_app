@@ -4,6 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ReaderTtsChineseFrontendTest {
+    @Test
+    fun interjectionsUseTheInstalledPronunciationWithoutChangingTheirSourceRange() {
+        val reader = frontend("恩母好。,")
+        for ((text, expected) in listOf("嗯。" to "恩。", "呣。" to "母。", "嗯，好。" to "恩,好。")) {
+            val original = segment(text)
+            assertSpeech(expected, reader.prepare(original))
+            assertEquals(ReaderTtsCharacterRange(17, 18), original.sourceRangeForSpokenRange(0, 1))
+            assertEquals(text, original.spokenText)
+        }
+    }
+
     private fun frontend(characters: String) = ReaderTtsChineseFrontend(characters.codePoints().toArray().toSet())
     private fun segment(text: String) = ReaderTtsSegment(2, 17, 17 + text.length, text)
     private fun assertSpeech(expected: String, actual: ReaderTtsPreparedText) {

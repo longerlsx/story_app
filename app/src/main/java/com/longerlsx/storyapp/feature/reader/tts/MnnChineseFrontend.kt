@@ -171,14 +171,14 @@ internal class MnnChineseFrontend internal constructor(
 
     private fun normalize(source: String): String {
         val result = StringBuilder()
-        val text = source.replace("...", "…").replace('嗯', '恩').replace('呣', '母')
+        val text = source.replace("...", "…")
         fun appendCharacter(char: Char) {
             if (char.toString() in entries) result.append(char)
             else if (result.isNotEmpty() && result.last() !in PUNCTUATION) result.append(',')
         }
         var offset = 0
         while (offset < text.length) {
-            val codepoint = text.codePointAt(offset)
+            val codepoint = pronunciationAlias(text.codePointAt(offset))
             val char = if (codepoint <= Char.MAX_VALUE.code) codepoint.toChar() else '\u0000'
             when {
                 char in 'A'..'Z' || char in 'a'..'z' -> LETTER_NAMES[char.uppercaseChar() - 'A'].forEach(::appendCharacter)
