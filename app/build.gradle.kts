@@ -59,6 +59,7 @@ android {
 }
 
 dependencies {
+    implementation("org.jsoup:jsoup:1.17.2")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

@@ -1,6 +1,8 @@
 package com.longerlsx.storyapp
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.core.content.ContextCompat
 import com.longerlsx.storyapp.core.model.ReadingProgress
 import com.longerlsx.storyapp.data.book.BookRepository
@@ -10,6 +12,11 @@ import com.longerlsx.storyapp.data.book.ImportCoordinator
 import com.longerlsx.storyapp.data.book.ImportedBookStorage
 import com.longerlsx.storyapp.data.book.InMemoryBookRepository
 import com.longerlsx.storyapp.data.book.TextContentLoader
+import com.longerlsx.storyapp.data.online.LocalDownload
+import com.longerlsx.storyapp.data.online.OnlineBookManager
+import com.longerlsx.storyapp.data.online.builtInBookSites
+import com.longerlsx.storyapp.data.online.cleanDownloadDirectory
+import java.io.File
 import com.longerlsx.storyapp.data.reader.ReaderSettingsStore
 import com.longerlsx.storyapp.data.reader.ListeningProgressStore
 import com.longerlsx.storyapp.data.reader.ReadingProgressClock
@@ -82,6 +89,31 @@ class StoryApplication : Application() {
         InMemoryBookRepository(anchorStore = anchorStore)
     }
 
+    private val downloadDirectory by lazy { File(filesDir, "downloads") }
+    // Initialization can be retried in this process while a download is active.
+    private val cleanTemporaryFiles by lazy {
+        applicationScope.async(Dispatchers.IO) {
+            importedBookStorage.cleanupStaleImports()
+            cleanDownloadDirectory(downloadDirectory)
+        }
+    }
+
+    val onlineBooks by lazy {
+        OnlineBookManager(
+            applicationScope, builtInBookSites(), downloadDirectory, bookRepository.observeBookshelf(),
+            isOffline = {
+                val network = getSystemService(ConnectivityManager::class.java)
+                network.getNetworkCapabilities(network.activeNetwork)
+                    ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true
+            },
+            save = { file, work ->
+                check(awaitLibraryReady() is LibraryInitializationState.Ready)
+                val result = importCoordinator.importTxt(file, work.title, work.author)
+                LocalDownload(result.book.id, result.duplicate)
+            },
+        )
+    }
+
     override fun onCreate() {
         super.onCreate()
         getInitializationTask()
@@ -136,6 +168,7 @@ class StoryApplication : Application() {
     private fun getInitializationTask(): Deferred<LibraryInitializationState> = synchronized(initializationLock) {
         initializationTask ?: applicationScope.async(Dispatchers.IO) {
             val result = try {
+                cleanTemporaryFiles.await()
                 val restored = importedBookStorage.restoreCatalogWithIssues()
                 bookRepository.hydrateFromStorage(restored.snapshots, textContentLoader)
                 val restoredProgress = anchorStore.loadAll()

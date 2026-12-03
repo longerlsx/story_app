@@ -1,8 +1,8 @@
 # Story App
 
-Android TXT novel reader with local import, reliable reading-anchor restoration,
-and bundled offline Chinese listening. Current delivery and device-verification
-limits are maintained in [docs/current-state.md](docs/current-state.md).
+Android TXT novel reader with book search, whole-book downloads, local import,
+and bundled offline Chinese listening. The latest local APK and device test
+results are listed in [docs/current-state.md](docs/current-state.md).
 
 ## Local Setup
 
@@ -45,3 +45,24 @@ bug records are read when relevant, not as a mandatory sequence for every task.
 - The app currently uses `compileSdk = 36` and `targetSdk = 34`. This keeps AndroidX/Compose dependencies happy without changing runtime-target behavior yet.
 - Instrumentation tests currently rely on a dependency-only fallback repo at `.local-maven/` for UTP artifacts on this machine. It is intentionally excluded from `pluginManagement` so Android Gradle Plugin resolution still comes from official repositories.
 - During sandboxed command execution, Gradle may need a writable `GRADLE_USER_HOME`, but normal Android Studio and local terminal use should prefer the standard wrapper flow.
+
+To prepare the HTML parser for an offline build, run these commands once from
+the repository root with network access. The JAR and POM are stored in the
+existing local Maven repository.
+
+```sh
+(
+  set -e
+  dir=.local-maven/org/jsoup/jsoup/1.17.2
+  mkdir -p "$dir"
+  cd "$dir"
+  base=https://repo.maven.apache.org/maven2/org/jsoup/jsoup/1.17.2
+  for ext in jar pom; do
+    curl -fsSLo "jsoup-1.17.2.$ext" "$base/jsoup-1.17.2.$ext"
+  done
+  shasum -a 256 -c <<'CHECKSUMS'
+f60b33b38e9d7ac93eaaa68a6c70f706bb99036494b2e2add2bfee11d09ac6f5  jsoup-1.17.2.jar
+7a349d217790c3730be308ced1ea9ee32c4e74f72058e83c2b60e5a28954dd0d  jsoup-1.17.2.pom
+CHECKSUMS
+)
+```
