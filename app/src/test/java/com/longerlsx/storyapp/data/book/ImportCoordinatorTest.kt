@@ -68,7 +68,7 @@ class ImportCoordinatorTest {
         try {
             val delegate = InMemoryBookRepository()
             val repository = object : BookRepository by delegate {
-                override suspend fun saveImportedBook(book: Book, chapters: List<Chapter>, chapterContents: Map<Int, String>) {
+                override suspend fun saveImportedBook(book: Book, chapters: List<Chapter>, chapterContents: Map<Int, String>?) {
                     throw IOException("publication failed")
                 }
             }

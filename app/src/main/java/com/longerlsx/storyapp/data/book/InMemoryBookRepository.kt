@@ -38,20 +38,22 @@ class InMemoryBookRepository(
 
     override fun observeBookshelf(): Flow<List<Book>> = bookshelf.asStateFlow()
 
-    override suspend fun saveImportedBook(book: Book, chapters: List<Chapter>, chapterContents: Map<Int, String>) {
+    override suspend fun saveImportedBook(book: Book, chapters: List<Chapter>, chapterContents: Map<Int, String>?) {
         val sortedChapters = chapters.sortedBy(Chapter::chapterIndex)
         val file = File(book.storedPath)
         val source = if (withContext(Dispatchers.IO) { file.isFile }) {
             fileSource(book.id, sortedChapters, file, TextContentLoader())
         } else {
             // The repository also supports books supplied entirely in memory.
+            requireNotNull(chapterContents) { "书籍正文文件不存在" }
             ContentSource { chapterContents }
         }
         mutex.withLock {
             books[book.id] = book
             this.chapters[book.id] = sortedChapters
             contentSources[book.id] = source
-            cacheContents(book.id, chapterContents)
+            if (chapterContents != null) cacheContents(book.id, chapterContents)
+            else contentCache.remove(book.id)
             publishBookshelf()
         }
     }

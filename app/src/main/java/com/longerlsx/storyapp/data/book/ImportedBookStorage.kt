@@ -4,7 +4,10 @@ import com.longerlsx.storyapp.core.model.Book
 import com.longerlsx.storyapp.core.model.Chapter
 import com.longerlsx.storyapp.core.model.ImportSourceType
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.util.Properties
 
@@ -28,6 +31,25 @@ internal class PendingBookImport(val directory: File, val destination: File) {
 }
 
 class ImportedBookStorage(private val rootDir: File) {
+    private var startupCleanupDone = false
+
+    @Synchronized
+    fun cleanupStaleImports() {
+        if (startupCleanupDone) return
+        startupCleanupDone = true
+        rootDir.listFiles().orEmpty().filter {
+            it.name.startsWith(".import-") && Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS)
+        }.forEach { directory ->
+            try {
+                Files.walk(directory.toPath()).use { paths ->
+                    paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+                }
+            } catch (_: IOException) {
+                // A stale staging file can be retried on next launch. Published books remain readable.
+            }
+        }
+    }
+
     fun copyImportedFile(bookId: String, bytes: ByteArray): File {
         val target = File(rootDir, "books/$bookId/$ORIGINAL_FILE_NAME")
         writeFileAtomically(target) { it.write(bytes) }
@@ -38,14 +60,16 @@ class ImportedBookStorage(private val rootDir: File) {
         persistCatalog(File(rootDir, "books/${book.id}"), book, chapters)
     }
 
-    internal fun prepareImport(bookId: String, bytes: ByteArray): PendingBookImport {
+    internal fun prepareImport(fileHash: String, input: InputStream): PendingBookImport {
         Files.createDirectories(rootDir.toPath())
         val pending = PendingBookImport(
             Files.createTempDirectory(rootDir.toPath(), ".import-").toFile(),
-            File(rootDir, "books/$bookId"),
+            File(rootDir, "books/${fileHash.take(16)}"),
         )
         try {
-            writeFileAtomically(pending.sourceFile) { it.write(bytes) }
+            writeFileAtomically(pending.sourceFile) { output ->
+                check(FileHashCalculator.sha256(input, output) == fileHash) { "导入期间文件内容已改变" }
+            }
             return pending
         } catch (failure: Exception) {
             pending.directory.deleteRecursively()

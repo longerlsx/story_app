@@ -11,7 +11,7 @@ interface BookRepository {
     suspend fun saveImportedBook(
         book: Book,
         chapters: List<Chapter>,
-        chapterContents: Map<Int, String>,
+        chapterContents: Map<Int, String>?,
     )
 
     suspend fun getBook(bookId: String): Book?
