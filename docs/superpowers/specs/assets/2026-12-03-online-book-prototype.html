@@ -1,0 +1,1187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>搜书与下载 · 大脸猫阅读交互预览</title>
+  <link rel="icon" href="data:,">
+  <style>
+:root {
+  --studio: #f7f8f3;
+  --desk-ink: #263a30;
+  --desk-muted: #59685d;
+  --edge: #d7ddd1;
+  --desk-green: #315746;
+  --phone-width: 390px;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  color: var(--desk-ink);
+  background: var(--studio);
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+button, select, input { font: inherit; }
+button, select { cursor: pointer; }
+button { color: inherit; }
+button:disabled { cursor: default; }
+button { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #977039; outline-offset: 3px; }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.icon { width: 20px; height: 20px; display: inline-block; vertical-align: middle; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.deskbar {
+  height: 64px; padding-inline: clamp(24px, 4vw, 72px); display: flex; align-items: center;
+  justify-content: space-between; gap: 12px; background: #fcfcf8; border-bottom: 1px solid var(--edge);
+}
+.wordmark, .desktools, .desktools button { display: flex; align-items: center; }
+.wordmark { gap: 12px; }
+.wordmark img { background: #f6f2e8; border: 1px solid #e3e3d8; border-radius: 9px; display: block; }
+.wordmark b { font-size: 15px; letter-spacing: .04em; font-weight: 650; }
+.division { height: 18px; width: 1px; background: var(--edge); margin-inline: 5px; }
+.desklabel, .desktools button { font-size: 13px; color: var(--desk-muted); }
+.desktools { gap: 6px; }
+.desktools button, .review-close, .motion { background: transparent; border: 0; }
+.desktools button { min-height: 40px; gap: 7px; padding: 0 10px; border-radius: 7px; }
+.desktools button:hover, .review-close:hover, .motion:hover { background: #e8eee4; color: var(--desk-green); }
+.desktools .icon { width: 16px; height: 16px; }
+.desktools .review-toggle, .review-close { display: none; }
+.workbench { display: grid; grid-template-columns: minmax(0, 1fr) clamp(315px, 30vw, 410px); min-height: calc(100dvh - 64px); }
+.stage {
+  position: relative; display: flex; justify-content: center; align-items: center; padding: 38px 28px;
+  background-color: #e6ecdf;
+  background-image: radial-gradient(rgba(69,92,68,.22) .7px, transparent .9px);
+  background-size: 15px 15px; min-width: 0; isolation: isolate;
+}
+.board-tag, .board-size {
+  position: absolute; display: flex; align-items: center; gap: 7px; color: #52654e;
+  font-size: 11px; letter-spacing: .055em; pointer-events: none;
+}
+.board-tag { top: 17px; left: 22px; background: #e6ecdf; padding: 3px 6px; }
+.board-tag i { width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 100%; }
+.board-size { bottom: 14px; right: 24px; font-variant-numeric: tabular-nums; background: #e6ecdf; padding: 2px 6px; }
+#device {
+  width: min(var(--phone-width), 100%); height: clamp(565px, calc(100dvh - 150px), 790px);
+  position: relative; border-radius: 31px; overflow: hidden;
+  outline: 5px solid #536255; box-shadow: 0 0 0 7px #cbd2c2, 0 20px 50px -14px #39473448, 0 5px 13px #344c351a;
+  background: #f6f1e7;
+}
+.inspector { padding: clamp(26px,4.2vh,50px) clamp(21px,2.4vw,44px) 25px; border-left: 1px solid #cbd4c8; background: var(--studio); min-width: 0; }
+.intro { position: relative; }
+.intro h1 { font-family: "Songti SC","STSong","Noto Serif CJK SC","Songti TC",serif; font-size: clamp(30px,2.5vw,39px); line-height: 1.3; font-weight: 700; letter-spacing: .025em; color: #233d2d; margin: 0 0 10px; }
+.intro p { margin: 0; line-height: 1.75; font-size: 13px; color: var(--desk-muted); max-width: 32ch; }
+.panel-block { margin-top: 21px; padding-top: 17px; border-top: 1px solid var(--edge); }
+.panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 29px; margin-bottom: 8px; }
+.panel-heading h2 { font-size: 14px; margin: 0; letter-spacing: .035em; }
+.motion { color: var(--desk-green); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; min-height: 28px; padding: 0 6px; border-radius: 5px; }
+.motion .icon { width: 13px; height: 13px; }
+.scene-list { display: grid; gap: 3px; }
+.scene { width: 100%; display: grid; grid-template-columns: 35px 1fr 16px; align-items: center; gap: 11px; text-align: left; padding: 9px 11px; min-height: 51px; border: 1px solid transparent; border-radius: 10px; background: transparent; }
+.scene:hover { background: #edf1e8; }
+.scene[aria-pressed=true] { border-color: #b6c7b5; background: #e6eee0; }
+.scene-icon { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid #d5dccf; border-radius: 9px; background: #f5f7f1; color: #4a6650; }
+.scene-icon .icon { width: 18px; height: 18px; }
+.scene[aria-pressed=true] .scene-icon { background: #3a5b45; border-color: #3a5b45; color: white; }
+.scene b, .scene small { display: block; }
+.scene b { font-size: 14px; font-weight: 650; }
+.scene small { margin-top: 2px; color: var(--desk-muted); font-size: 12px; }
+.scene-mark { width: 7px; height: 7px; border: solid #81917e; border-width: 1.4px 1.4px 0 0; transform: rotate(45deg); margin-left: 3px; }
+.scene[aria-pressed=true] .scene-mark { width: 7px; height: 12px; border: solid #3d6646; border-width: 0 2px 2px 0; margin-top: -3px; }
+.selectwrap { position: relative; margin: 7px 0 0; color: var(--desk-muted); }
+.selectwrap > .icon { pointer-events: none; position: absolute; left: 13px; top: 11px; width: 16px; height: 16px; }
+.selectwrap > .icon:last-child { left: auto; right: 10px; }
+.selectwrap select { width: 100%; min-height: 38px; padding: 6px 36px; border-radius: 8px; background: #fcfcf8; color: var(--desk-muted); border: 1px solid #d4dace; font-size: 13px; appearance: none; }
+.optionline { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; }
+.optionline > span { font-size: 13px; color: var(--desk-muted); }
+.seg { display: flex; background: #e9ede4; border: 1px solid #dce1d5; border-radius: 8px; padding: 2px; }
+.seg button { display: inline-flex; justify-content: center; align-items: center; gap: 4px; background: transparent; font-size: 12px; color: #5b695a; border: 1px solid transparent; border-radius: 5px; padding: 5px 9px; min-width: 59px; min-height: 27px; }
+.seg button[aria-pressed=true] { background: #fcfcf7; border-color: #cdd7c7; color: #2b4c35; box-shadow: 0 1px 3px #34412e12; font-weight: 600; }
+.seg .icon { width: 13px; height: 13px; }
+.preview-foot { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 1.6; margin-top: 18px; color: #3c6348; }
+.preview-foot .icon { width: 16px; height: 16px; }
+.offline-note { font-size: 11px; line-height: 1.65; margin: 4px 0 0 24px; color: var(--desk-muted); }
+@media (min-width: 741px) and (max-height: 770px) {
+  .inspector { padding-block: 20px; }
+  .panel-block { margin-top: 13px; padding-top: 9px; }
+  .scene { padding-block: 6px; min-height: 46px; }
+  .intro p { line-height: 1.55; }
+  .optionline { margin-block: 5px; }
+}
+@media (max-width: 740px) {
+  .deskbar { height: 53px; padding: 0 11px; }
+  .wordmark { gap: 6px; }
+  .wordmark img { width: 27px; height: 27px; border-radius: 7px; }
+  .division, .desklabel { display: none; }
+  .wordmark b { font-size: 13px; }
+  .desktools button { padding: 0 7px; font-size: 12px; gap: 4px; }
+  .desktools .review-toggle { display: flex; }
+  .workbench { display: block; min-height: 0; }
+  .stage { height: calc(100vh - 53px); height: calc(100dvh - 53px); padding: 0; }
+  #device { height: 100%; outline: 0; border-radius: 0; box-shadow: 0 0 0 1px #cbd2c2; }
+  .board-tag, .board-size { display: none; }
+  .inspector { position: fixed; inset: auto 0 0 auto; width: min(390px,100%); z-index: 4; max-height: 92vh; max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain; border-radius: 17px 0 0 0; padding: 22px max(20px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) 20px; box-shadow: 0 0 45px #253c2d30; }
+  body:not(.reviewing) .inspector { display: none; }
+  .backdrop { position: fixed; inset: 0; border: 0; z-index: 3; background: #15291e66; }
+  .review-close { display: grid; place-items: center; position: absolute; right: 0; top: -8px; width: 42px; height: 42px; border-radius: 50%; }
+  .intro h1 { font-size: 28px; padding-right: 44px; }
+  .panel-block { margin-top: 13px; padding-top: 8px; }
+  .seg button { min-height: 34px; }
+  .intro p { max-width: 36ch; }
+}
+
+/* App surface. Palette values follow StoryLightColors and StoryDarkColors. */
+.app {
+  --paper: #f6f2e8;
+  --surface: #fffcf7;
+  --ink: #292e2a;
+  --quiet: #5e665a;
+  --pine: #355a4b;
+  --on-pine: #fff;
+  --tint: #e6ecdf;
+  --line: #c9cec0;
+  --rule: #dcddd1;
+  --warn: #803e21;
+  --warn-bg: #f5e8d9;
+  --inverse: #30362f;
+  --inverse-ink: #f0f2e8;
+  --inverse-accent: #bbdcc6;
+  --inset: 22px;
+  position: relative;
+  container: phone / inline-size;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+  overflow: hidden;
+  color-scheme: light;
+  color: var(--ink);
+  background: var(--paper);
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  text-align: start;
+}
+.app[data-theme="night"] {
+  --paper: #191d1a;
+  --surface: #202520;
+  --ink: #e4e8dd;
+  --quiet: #bfc7ba;
+  --pine: #a7ceb7;
+  --on-pine: #103829;
+  --tint: #293a2e;
+  --line: #525c50;
+  --rule: #394039;
+  --warn: #f1bd9a;
+  --warn-bg: #3c3028;
+  --inverse: #e4e8dd;
+  --inverse-ink: #2e352d;
+  --inverse-accent: #355a4b;
+  color-scheme: dark;
+}
+.app[data-type="large"] { font-size: 20px; }
+.app, .app *, .app *::before, .app *::after { box-sizing: border-box; }
+.app [hidden] { display: none !important; }
+.app h2, .app h3, .app p, .app form { margin: 0; }
+.app button, .app input { font: inherit; color: inherit; }
+.app button {
+  appearance: none; border: 0; background: none; padding: 0;
+  cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.app button:disabled { cursor: default; }
+.app :focus-visible { outline: 2px solid var(--pine); outline-offset: 3px; }
+.app .icon { display: inline-block; flex: none; inline-size: 1.15em; block-size: 1.15em; vertical-align: middle; }
+.app .systembar {
+  display: flex; flex: none; align-items: center; justify-content: space-between;
+  padding: 0 var(--inset); height: 36px; font: 600 12px/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.app .signals { display: inline-flex; gap: 4px; align-items: center; }
+.app .signals .icon { width: 14px; height: 14px; }
+.app .viewport { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.app .screen { padding: 10px var(--inset) 28px; }
+.app .gesture { flex: none; display: grid; place-items: center; height: 23px; pointer-events: none; background: var(--paper); }
+.app .gesture::after { content: ""; height: 4px; width: 92px; border-radius: 9px; background: var(--ink); opacity: .73; }
+.app .gesture > * { display: none; }
+.app .appbar { padding: 8px 0 18px; }
+.app .brandline { display: flex; align-items: center; gap: 7px; color: var(--pine); font-size: .79em; font-weight: 650; letter-spacing: .035em; }
+.app .titlebar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px; margin: 11px 0 4px; }
+.app .titlebar h2 { font-size: 1.94em; line-height: 1.32; font-weight: 700; letter-spacing: -.055em; }
+.app .head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.app .action {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 44px; padding: 6px 13px; border: 1px solid transparent;
+  border-radius: 999px; font-size: .84em; font-weight: 620; line-height: 1.32;
+  white-space: nowrap;
+}
+.app .action.primary { color: var(--on-pine); background: var(--pine); }
+.app .action.outline { color: var(--pine); border-color: var(--line); background: transparent; }
+.app .action.small { min-height: 42px; padding-inline: 14px; font-size: .81em; color: var(--pine); background: var(--tint); }
+.app .action:disabled { opacity: .48; }
+.app .action:not(:disabled):active, .app .shelfbook:active { filter: brightness(.94); }
+.app .subtitle { color: var(--quiet); margin-top: 6px; font-size: .81em; line-height: 1.6; }
+.app .booklist { display: grid; }
+.app .shelfbook {
+  display: grid; grid-template-columns: 77px minmax(0, 1fr); align-items: center;
+  gap: 18px; width: 100%; padding: 14px 0; text-align: start; color: var(--ink);
+}
+.app .shelfbook + .shelfbook, .app .result + .result { border-top: 1px solid var(--rule); }
+.app .cover {
+  --jacket: #355a4b; --letter: #fff;
+  position: relative; display: flex; flex-direction: column; justify-content: space-between;
+  align-self: center; width: 77px; height: 108px; padding: 13px 8px 13px 15px;
+  overflow: hidden; border-radius: 4px; color: var(--letter); background: var(--jacket);
+}
+.app .cover::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--letter); opacity: .15; }
+.app .cover.c1 { --jacket: #795d43; }
+.app .cover.c2 { --jacket: #566354; }
+.app .cover.c3 { --jacket: #485e5c; }
+.app[data-theme="night"] .cover { --jacket: #a7ceb7; --letter: #103829; }
+.app[data-theme="night"] .cover.c1 { --jacket: #dfbe99; --letter: #432d1a; }
+.app[data-theme="night"] .cover.c2 { --jacket: #bdcbb4; --letter: #293526; }
+.app[data-theme="night"] .cover.c3 { --jacket: #a8c1be; --letter: #203532; }
+.app .cover span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 13px; font-weight: 550; line-height: 1.42; overflow-wrap: anywhere; }
+.app .cover i { width: 19px; height: 1px; min-height: 1px; background: var(--letter); opacity: .7; }
+.app .bookcopy, .app .resulttext { min-width: 0; overflow-wrap: anywhere; }
+.app .bookcopy strong, .app .resulttext h3 { display: block; font-size: 1.02em; line-height: 1.5; font-weight: 650; }
+.app .byline { display: block; margin-top: 5px; color: var(--quiet); font-size: .87em; }
+.app .bookmeta { display: block; margin-top: 4px; color: var(--quiet); font-size: .76em; font-variant-numeric: tabular-nums; }
+.app .searchbar { display: flex; align-items: center; gap: 9px; margin: 0 0 15px; }
+.app .searchbar h2 { font-size: 1.65em; line-height: 1.3; letter-spacing: -.045em; }
+.app .back, .app .clear {
+  display: grid; place-items: center; flex: none;
+  min-width: 44px; height: 44px; border-radius: 50%; color: var(--pine);
+}
+.app .back { margin-left: -10px; }
+.app .back .icon { width: 22px; height: 22px; }
+.app .searchform { display: flex; gap: 8px; align-items: stretch; margin: 0 0 20px; }
+.app .field {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px;
+  min-height: 46px; padding-left: 13px; border: 1px solid var(--line);
+  border-radius: 13px; background: var(--surface); color: var(--quiet);
+}
+.app .field:focus-within { outline: 2px solid var(--pine); outline-offset: -1px; }
+.app .field input {
+  flex: 1; width: 0; min-width: 0; padding: 6px 0; border: 0; outline: 0;
+  background: transparent; color: var(--ink); font-size: max(16px, .95em);
+}
+.app .field input::-webkit-search-cancel-button { display: none; }
+.app .field input::placeholder { color: var(--quiet); opacity: .9; }
+.app .field .clear { width: 38px; min-width: 38px; color: var(--quiet); }
+.app .field .clear .icon { width: 15px; height: 15px; }
+.app .searchform .action { align-self: center; padding-inline: 17px; }
+.app .resulthead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 2px 0 10px; border-bottom: 1px solid var(--rule); }
+.app .resulthead b { font-size: .93em; color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
+.app .resulthead span { flex-shrink: 0; font-size: .78em; color: var(--quiet); }
+.app .result {
+  display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center;
+  column-gap: 13px; padding: 16px 0; min-height: 85px;
+}
+.app .resultaction { display: flex; justify-content: flex-end; }
+.app .open-local { color: var(--pine); border-color: var(--line); font-size: .81em; }
+.app .state-label { display: block; margin-top: 5px; color: var(--pine); font-size: .8em; font-weight: 550; font-variant-numeric: tabular-nums; }
+.app .result > .track { grid-column: 1 / -1; margin-top: 10px; }
+.app .mini-act, .app .textbtn, .app .taskcontrols button { min-height: 42px; min-width: 42px; padding: 5px; font-weight: 600; font-size: .78em; color: var(--pine); }
+.app .notice {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px;
+  border-radius: 9px; background: var(--tint); color: var(--pine);
+  line-height: 1.5; padding: 9px 11px; margin: 8px 0; font-size: .82em;
+}
+.app .notice > span { flex: 1 1 140px; }
+.app .notice .textbtn { color: inherit; font-size: 1em; }
+.app .warn { color: var(--warn); }
+.app .notice.warn { color: var(--warn); background: var(--warn-bg); }
+.app .empty-state { text-align: center; display: grid; justify-items: center; padding: clamp(32px, 16cqw, 74px) 5px 25px; }
+.app .empty-icon { width: 56px; height: 56px; display: grid; place-items: center; border-radius: 18px; color: var(--pine); background: var(--tint); margin: 0 0 16px; }
+.app .empty-icon .icon { width: 28px; height: 28px; }
+.app .empty-state h3 { font-weight: 650; font-size: 1.06em; }
+.app .empty-state p { margin: 7px 0 0; color: var(--quiet); font-size: .85em; }
+.app .empty-state button { margin-top: 12px; }
+.app .taskstrip { margin: 3px 0 10px; padding: 1px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.app .tasksummary { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; width: 100%; min-height: 46px; text-align: start; color: var(--pine); font-size: .84em; font-weight: 650; }
+.app .tasksummary > :last-child:not(:first-child) { margin-left: auto; }
+.app .taskitem { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; padding: 7px 0; border-top: 1px solid var(--rule); }
+.app .taskname { flex: 1 1 95px; min-width: 0; overflow-wrap: anywhere; color: var(--ink); font-size: .85em; font-weight: 550; }
+.app .taskname > small { display: block; color: var(--quiet); font-weight: 400; }
+.app .taskcontrols { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 1px; margin-left: auto; }
+.app .track { flex: 1 1 100%; overflow: hidden; height: 3px; border-radius: 5px; background: var(--rule); }
+.app .track i { display: block; height: 100%; border-radius: inherit; background: var(--pine); }
+.app .track.indeterminate i, .app .track i.indeterminate { width: 35%; animation: book-track 1.5s ease-in-out infinite alternate; }
+@keyframes book-track { to { transform: translateX(180%); } }
+.app .snack {
+  position: absolute; z-index: 3; inset: auto 12px 27px; display: flex;
+  gap: 8px; align-items: center; padding: 5px 9px 5px 14px; min-height: 50px;
+  border-radius: 11px; color: var(--inverse-ink); background: var(--inverse);
+  box-shadow: 0 4px 16px #13211822; font-size: .84em; line-height: 1.45;
+}
+.app .snack span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.app .snack button { flex: none; color: var(--inverse-accent); padding-inline: 5px; min-width: 44px; min-height: 42px; font-weight: 650; }
+.app .readerbody { margin-top: 24px; }
+.app .readerbody p { margin-block: 1.1em; line-height: 1.9; }
+.app .readerbody h3 { color: var(--pine); }
+@container phone (max-width: 340px) {
+  .app .screen { padding-inline: 16px; }
+  .app .titlebar { gap: 8px; }
+  .app .head-actions { gap: 5px; }
+  .app .head-actions .action { padding-inline: 10px; }
+  .app .shelfbook { grid-template-columns: 69px minmax(0, 1fr); gap: 14px; }
+  .app .cover { width: 69px; height: 97px; padding-left: 12px; }
+  .app .result { column-gap: 8px; }
+}
+.app[data-type="large"] .titlebar { row-gap: 10px; }
+.app[data-type="large"] .head-actions .action { font-size: .84em; }
+@media (hover: hover) {
+  .app .action.outline:hover, .app .open-local:hover, .app .back:hover, .app .clear:hover, .app .shelfbook:hover { background-color: var(--tint); }
+  .app .textbtn:hover, .app .mini-act:hover, .app .taskcontrols button:hover { text-decoration: underline; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app .track i { animation: none !important; }
+}
+
+.app .tasksummary .count { color: var(--quiet); font-size: .88em; font-weight: 450; }
+.app .task-preview { padding-bottom: 10px; color: var(--quiet); font-size: .76em; overflow-wrap: anywhere; }
+.app .state-label.warn { color: var(--warn); }
+.app .readerbody .cover { margin-bottom: 22px; }
+.app .snack:not([hidden]) ~ .gesture { opacity: .8; }
+.app:has(.snack:not([hidden])) .viewport { padding-bottom: 76px; }
+
+  </style>
+</head>
+<body>
+  <header class="deskbar">
+    <div class="wordmark"><img src="data:image/png;base64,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" alt="" width="34" height="34"><b>大脸猫阅读</b><span class="division"></span><span class="desklabel">交互预览</span></div>
+    <div class="desktools"><button id="review-toggle" class="review-toggle" aria-expanded="false" aria-controls="inspector"><i data-icon="sliders"></i>评审设置</button><button id="reset" title="恢复初始书架及预览设置"><i data-icon="reset"></i>重置</button></div>
+  </header>
+  <main class="workbench">
+    <section class="stage" aria-label="手机交互预览">
+      <div class="board-tag" aria-hidden="true"><i></i> 手机预览</div>
+      <div id="device">
+        <div class="app" id="app" data-theme="day" data-type="normal">
+          <div class="systembar" aria-hidden="true"><span>09:41</span><span class="signals"><i data-icon="signal"></i><i data-icon="wifi"></i><i data-icon="battery"></i></span></div>
+          <div class="viewport" id="viewport">
+            <section id="shelf" class="screen" aria-labelledby="shelf-title">
+              <div class="appbar">
+                <div class="brandline">大脸猫阅读</div>
+                <div class="titlebar"><h2 id="shelf-title" tabindex="-1">书架</h2><div class="head-actions"><button class="action primary" id="start-search"><i data-icon="search"></i>搜书</button><button class="action outline" id="import"><i data-icon="plus"></i>导入 TXT</button></div></div>
+                <p class="subtitle">按最近阅读</p>
+              </div>
+              <div id="shelf-tasks"></div>
+              <div class="booklist" id="shelf-books"></div>
+            </section>
+            <section id="search" class="screen" aria-labelledby="search-title" hidden>
+              <div class="searchbar"><button class="back" id="search-back" aria-label="返回书架"><i data-icon="back"></i></button><h2 id="search-title" tabindex="-1">搜书</h2></div>
+              <form class="searchform" id="search-form" role="search">
+                <label class="sr" for="query">书名或作者</label>
+                <div class="field"><i data-icon="search"></i><input id="query" type="text" enterkeyhint="search" autocomplete="off" placeholder="输入书名或作者"><button type="button" class="clear" id="clear" aria-label="清空关键词" hidden><i data-icon="x"></i></button></div>
+                <button class="action primary" id="submit-query" type="submit" disabled>搜索</button>
+              </form>
+              <div id="search-feedback"></div>
+              <div id="results" class="resultlist"></div>
+            </section>
+            <section id="reader" class="screen" aria-labelledby="reader-title" hidden>
+              <div class="searchbar"><button class="back" id="reader-back" aria-label="返回上一页"><i data-icon="back"></i></button><h2 id="reader-title" tabindex="-1">本地阅读</h2></div>
+              <div class="readerbody" id="reader-body"></div>
+            </section>
+          </div>
+          <div class="snack" id="snack" hidden><span id="snack-text" role="status"></span><button id="snack-open">打开</button><button id="snack-close" aria-label="关闭提示"><i data-icon="x"></i></button></div>
+          <div class="gesture" aria-hidden="true"><i></i></div>
+        </div>
+      </div>
+      <span class="board-size" id="board-size" aria-hidden="true"></span>
+    </section>
+    <button class="backdrop" id="backdrop" tabindex="-1" aria-hidden="true" hidden></button>
+    <aside id="inspector" class="inspector" aria-labelledby="inspector-title">
+      <div class="intro">
+        <button id="review-close" class="review-close" aria-label="关闭评审设置"><i data-icon="x"></i></button>
+        <h1 id="inspector-title">搜书与下载</h1>
+        <p>试着搜「凡人」，下载两本后返回书架。切换评审情景会重置模拟数据。</p>
+      </div>
+      <section class="panel-block">
+        <div class="panel-heading"><h2>预览情景</h2><button class="motion" id="motion" hidden></button></div>
+        <div class="scene-list">
+          <button data-scene="shelf" class="scene"><span class="scene-icon"><i data-icon="library"></i></span><span><b>书架入口</b><small>搜书与本地导入</small></span><i class="scene-mark"></i></button>
+          <button data-scene="results" class="scene"><span class="scene-icon"><i data-icon="search"></i></span><span><b>搜索结果</b><small>下载或打开书架已有作品</small></span><i class="scene-mark"></i></button>
+          <button data-scene="queue" class="scene"><span class="scene-icon"><i data-icon="layers"></i></span><span><b>下载队列</b><small>返回书架查看进度</small></span><i class="scene-mark"></i></button>
+          <button data-scene="failed" class="scene"><span class="scene-icon"><i data-icon="retry"></i></span><span><b>下载失败</b><small>重试或关闭任务</small></span><i class="scene-mark"></i></button>
+        </div>
+        <div class="selectwrap"><i data-icon="branch"></i><select id="more-scenes" aria-label="更多情景"><option value="">更多情景</option><optgroup label="搜索"><option value="empty">输入前</option><option value="loading">刚提交搜索</option><option value="partial">部分结果先到</option><option value="none">无匹配结果</option><option value="incomplete">搜索未完成</option><option value="incomplete-empty">查询未完成且暂无结果</option><option value="offline">搜索时断网</option><option value="return-position">长列表开书与返回</option></optgroup><optgroup label="下载"><option value="fallback">等待其他候选</option><option value="unknown">下载大小未知</option><option value="importing">正在加入书架</option><option value="storage">存储空间不足</option><option value="download-offline">下载时断网</option><option value="success">成功加入书架</option></optgroup></select><i data-icon="down"></i></div>
+      </section>
+      <section class="panel-block display-panel">
+        <div class="panel-heading"><h2>显示设置</h2></div>
+        <div class="optionline"><span>外观</span><div class="seg" role="group" aria-label="预览外观"><button data-theme-choice="day"><i data-icon="sun"></i>日间</button><button data-theme-choice="night"><i data-icon="moon"></i>夜间</button></div></div>
+        <div class="optionline"><span>屏宽</span><div class="seg" role="group" aria-label="预览宽度"><button data-width-choice="390">390 dp</button><button data-width-choice="320">320 dp</button></div></div>
+        <div class="optionline"><span>字号</span><div class="seg" role="group" aria-label="预览字号"><button data-type-choice="normal">标准</button><button data-type-choice="large">大字</button></div></div>
+      </section>
+      <div class="preview-foot"><i data-icon="headphones"></i><span id="audio-state"></span></div>
+      <p class="offline-note">本地交互样本 · 模拟搜索、下载与听书状态</p>
+    </aside>
+  </main>
+  <input type="file" id="file-picker" accept=".txt,text/plain" hidden>
+  <div class="sr" id="announce" role="status" aria-atomic="true"></div>
+  <script>
+function createBookDemo(notify = () => {}) {
+  const makeBook = (id, title, author, meta, chapters, words, cover) =>
+    ({ id, title, author, meta, chapters, words, cover });
+  const books = {
+    rihua: makeBook('rihua', '日化人生[科研]', '', '', '128 章', '46.8 万字', 0),
+    fanren: makeBook('fanren', '凡人修仙传', '忘语', '已完结 · 21.93 MiB', '2,445 章', '744.2 万字', 1),
+    xianjie: makeBook('xianjie', '凡人修仙传仙界篇', '忘语', '已完结', '1,397 章', '436.2 万字', 1),
+    honglou: makeBook('honglou', '红楼梦', '曹雪芹', '已完结', '120 章', '73.1 万字', 2),
+    chengnan: makeBook('chengnan', '城南旧事', '林海音', '已完结', '5 章', '6.5 万字', 2),
+    xiaofan: makeBook('xiaofan', '小小凡人修仙传', '至尊小宝', '已完结', '619 章', '175.8 万字', 3),
+    luanshi: makeBook('luanshi', '乱世书', '姬叉', '已完结 · 6.05 MiB', '937 章', '327.8 万字', 0),
+    doupo: makeBook('doupo', '斗破苍穹', '天蚕土豆', '已完结 · 10.11 MiB', '1,503 章', '530.6 万字', 2),
+    zhetian: makeBook('zhetian', '遮天', '辰东', '已完结', '1,822 章', '632.0 万字', 3),
+    qingnian: makeBook('qingnian', '庆余年', '猫腻', '已完结', '746 章', '378.4 万字', 0)
+  };
+  const luXunTitles = {
+    nahan: '呐喊', panghuang: '彷徨', yecao: '野草', refeng: '热风', huagaiji: '华盖集',
+    chaohua: '朝花夕拾', xubian: '华盖集续编', qiejieting: '且介亭杂文', xiaoshuoshi: '中国小说史略'
+  };
+  for (const [id, title] of Object.entries(luXunTitles)) {
+    books[id] = makeBook(id, title, '鲁迅', '', '', '', 1);
+  }
+  const luXunFiles = Object.keys(luXunTitles).map(id => [id, 'file']);
+  // Two simulated responses. Links belong to the search that found the book.
+  const batches = [
+    [
+      ['xiaofan', 'unknown-size'], ['fanren', 'empty'],
+      ['honglou', 'empty'], ['luanshi', 'file'], ['doupo', 'file'], ['chengnan', 'file'],
+      ...luXunFiles.slice(0, 5)
+    ],
+    [
+      ['fanren', 'file'], ['luanshi', 'file'], ['xianjie', 'file'], ['doupo', 'file'],
+      ['zhetian', 'unknown-size'], ['qingnian', 'file'], ['honglou', 'unavailable'],
+      ...luXunFiles.slice(5)
+    ]
+  ];
+  const state = {};
+  const contexts = new Map();
+  let requests = new Set();
+  let current = null;
+  let importNumber = 0;
+  let readerReturn = 'shelf';
+  let timer = null;
+
+  function normalize(value) {
+    return (value || '').normalize('NFKC').toLowerCase().replace(/[《》\s]/g, '');
+  }
+  function titleAuthorKey(book) {
+    const title = normalize(book.title), author = normalize(book.author);
+    return title && author ? JSON.stringify([title, author]) : '';
+  }
+  function resultKey(book) {
+    return titleAuthorKey(book) || 'result:' + book.id;
+  }
+  function score(book, query) {
+    const title = normalize(book.title), author = normalize(book.author);
+    if (title === query) return 0;
+    if (author === query) return 1;
+    if (title.startsWith(query)) return 2;
+    if (title.includes(query)) return 3;
+    if (author.includes(query)) return 4;
+    return Infinity;
+  }
+  function beginRequest(query, mode = 'normal') {
+    const request = { query, age: 0, batches: 0, groups: new Map(), complete: false, mode };
+    requests.add(request);
+    current = request;
+    state.query = query;
+    state.results = [];
+    state.searchStatus = 'loading';
+    return request;
+  }
+  function deliver(request, index) {
+    const q = normalize(request.query);
+    for (const [id, kind] of batches[index]) {
+      const listing = books[id];
+      if (!Number.isFinite(score(listing, q))) continue;
+      // Incomplete metadata identifies this listing only, even when two sites use the same name.
+      const book = titleAuthorKey(listing) ? listing : { ...listing, id: index + '-' + id };
+      const key = resultKey(book);
+      if (!request.groups.has(key)) request.groups.set(key, { book, candidates: [] });
+      request.groups.get(key).candidates.push({ key: index + '-' + id, kind });
+    }
+    request.batches = index + 1;
+    if (request === current) {
+      state.results = Array.from(request.groups.values(), group => group.book)
+        .sort((a, b) => score(a, q) - score(b, q) || a.title.length - b.title.length);
+      state.searchStatus = request.batches === 2 ? 'done' : 'partial';
+    }
+    if (index === 1) request.complete = true;
+  }
+  function advanceRequest(request) {
+    if (request.complete) return false;
+    request.age++;
+    if (request.age === 2) {
+      deliver(request, 0);
+      return request === current;
+    }
+    if (request.age === 12) {
+      if (request.mode === 'incomplete') {
+        request.complete = true;
+        if (request === current) state.searchStatus = 'incomplete';
+      } else {
+        deliver(request, 1);
+      }
+      return request === current;
+    }
+    return false;
+  }
+  function addTask(book, request) {
+    const task = { id: book.id, book, status: 'queued', progress: null, error: '' };
+    state.tasks.push(task);
+    contexts.set(task.id, { request, ticks: 0, tried: new Set() });
+    return task;
+  }
+  function findLocalBook(result) {
+    const imported = state.shelf.find(book => book.sourceResultId === result.id);
+    if (imported) return imported;
+    const key = titleAuthorKey(result);
+    if (!key) return;
+    const matches = state.shelf.filter(book => titleAuthorKey(book) === key);
+    if (matches.length === 1) return matches[0];
+  }
+  function saveDownload(result) {
+    const existing = findLocalBook(result);
+    if (existing) return existing;
+    const local = { ...result, id: 'local-' + (++importNumber), sourceResultId: result.id };
+    state.shelf.unshift(local);
+    return local;
+  }
+  function fail(task, reason) {
+    task.status = 'failed';
+    task.progress = null;
+    task.error = reason;
+  }
+  function advanceTask(task) {
+    const context = contexts.get(task.id);
+    context.ticks++;
+    switch (task.status) {
+      case 'queued':
+        task.status = 'fetching';
+        context.ticks = 0;
+        return true;
+      case 'fetching': {
+        if (context.ticks < 2) return false;
+        const group = context.request.groups.get(resultKey(task.book));
+        const candidate = group?.candidates.find(item => !context.tried.has(item.key));
+        if (!candidate) {
+          if (!context.request.complete) return false;
+          fail(task, '暂时无法获取完整文件');
+          return true;
+        }
+        context.tried.add(candidate.key);
+        context.ticks = 0;
+        if (candidate.kind === 'empty' || candidate.kind === 'unavailable') return false;
+        task.status = 'downloading';
+        task.progress = candidate.kind === 'unknown-size' ? null : 0;
+        return true;
+      }
+      case 'downloading':
+        if (context.ticks >= 12) {
+          task.status = 'importing';
+          task.progress = null;
+          context.ticks = 0;
+        } else if (task.progress !== null) {
+          task.progress = Math.round(context.ticks * 100 / 12);
+        } else {
+          return false;
+        }
+        return true;
+      case 'importing':
+        if (context.ticks < 3) return false;
+        state.tasks = state.tasks.filter(item => item !== task);
+        contexts.delete(task.id);
+        return saveDownload(task.book);
+      default:
+        return false;
+    }
+  }
+  function tick() {
+    if (state.paused) return;
+    let changed = false;
+    for (const request of requests) {
+      if (request !== current && !Array.from(contexts.values()).some(c => c.request === request)) {
+        requests.delete(request);
+      } else if (advanceRequest(request)) {
+        changed = true;
+      }
+    }
+    const task = state.tasks.find(item => item.status !== 'failed');
+    const result = task && advanceTask(task);
+    if (result && typeof result === 'object') notify({ type: 'added', book: result });
+    else if (result || changed) notify({ type: 'change' });
+  }
+  function reset() {
+    contexts.clear();
+    requests = new Set();
+    current = null;
+    importNumber = 0;
+    readerReturn = 'shelf';
+    Object.assign(state, {
+      page: 'shelf',
+      shelf: [books.rihua, { ...books.xianjie, id: 'shelf-xianjie' }, books.chengnan,
+        { ...books.xiaoshuoshi, id: 'shelf-history' }],
+      results: [],
+      query: '', searchStatus: 'idle', tasks: [], playingId: 'rihua', readerId: null,
+      paused: false, scene: 'shelf'
+    });
+  }
+  function seededRequest(query, firstOnly = false) {
+    const r = beginRequest(query);
+    r.age = 2;
+    deliver(r, 0);
+    if (!firstOnly) deliver(r, 1);
+    return r;
+  }
+  function preset(key) {
+    reset();
+    state.scene = key;
+    state.paused = !['shelf', 'empty'].includes(key);
+    state.page = ['shelf', 'queue', 'failed'].includes(key) ? 'shelf' : 'search';
+    switch (key) {
+      case 'loading': beginRequest('凡人'); break;
+      case 'partial': seededRequest('凡人', true); break;
+      case 'results': seededRequest('凡人'); break;
+      case 'return-position': seededRequest('鲁迅'); break;
+      case 'none': seededRequest('南极观星手记'); break;
+      case 'incomplete':
+      case 'incomplete-empty': {
+        const r = seededRequest(key === 'incomplete' ? '凡人' : '遮天', true);
+        r.complete = true;
+        state.searchStatus = 'incomplete';
+        break;
+      }
+      case 'offline':
+        state.query = '凡人';
+        state.searchStatus = 'offline';
+        break;
+      case 'fallback': {
+        const r = seededRequest('凡人', true);
+        const t = addTask(books.fanren, r);
+        t.status = 'fetching';
+        contexts.get(t.id).tried.add('0-fanren');
+        break;
+      }
+      case 'queue': {
+        const r = seededRequest('凡人');
+        const t = addTask(books.fanren, r);
+        t.status = 'downloading';
+        t.progress = 42;
+        contexts.get(t.id).ticks = 5;
+        addTask(books.xiaofan, r);
+        break;
+      }
+      case 'failed':
+      case 'storage':
+      case 'download-offline': {
+        const r = seededRequest('乱世书');
+        const reasons = {
+          failed: '暂时无法获取完整文件',
+          storage: '存储空间不足，请清理后重试',
+          'download-offline': '网络已断开，请联网后重试'
+        };
+        fail(addTask(books.luanshi, r), reasons[key]);
+        break;
+      }
+      case 'unknown':
+      case 'importing': {
+        const r = seededRequest('凡人');
+        const t = addTask(key === 'unknown' ? books.xiaofan : books.fanren, r);
+        t.status = key === 'unknown' ? 'downloading' : 'importing';
+        break;
+      }
+      case 'success':
+        seededRequest('乱世书');
+        notify({ type: 'added', book: saveDownload(books.luanshi) });
+        return;
+    }
+    notify({ type: 'change' });
+  }
+  function changed() { notify({ type: 'change' }); }
+  function endSearch() {
+    current = null;
+    state.query = '';
+    state.results = [];
+    state.searchStatus = 'idle';
+  }
+  function go(page) {
+    if (page !== 'shelf' && page !== 'search') return;
+    if (page === 'shelf') endSearch();
+    state.page = page;
+    state.readerId = null;
+    changed();
+  }
+  function open(id) {
+    if (!state.shelf.some(book => book.id === id)) return;
+    if (state.page !== 'reader') readerReturn = state.page;
+    state.page = 'reader';
+    state.readerId = id;
+    if (state.playingId !== id) state.playingId = null;
+    changed();
+  }
+  function back() { go(state.page === 'reader' ? readerReturn : 'shelf'); }
+  function search(query) {
+    const term = query.trim();
+    state.page = 'search';
+    state.paused = false;
+    if (normalize(term)) beginRequest(term);
+    else endSearch();
+    changed();
+  }
+  function enqueue(id) {
+    const book = state.results.find(item => item.id === id);
+    if (!book || !current || findLocalBook(book) || state.tasks.some(task => task.id === id)) return;
+    state.paused = false;
+    addTask(book, current);
+    changed();
+  }
+  function cancel(id) {
+    const task = state.tasks.find(item => item.id === id);
+    if (!task || task.status === 'importing') return;
+    state.tasks = state.tasks.filter(item => item !== task);
+    contexts.delete(id);
+    state.paused = false;
+    changed();
+  }
+  function retry(id) {
+    const task = state.tasks.find(item => item.id === id && item.status === 'failed');
+    if (!task) return;
+    const context = contexts.get(id);
+    context.tried.clear();
+    context.ticks = 0;
+    task.status = 'queued';
+    task.progress = null;
+    task.error = '';
+    state.tasks = state.tasks.filter(item => item !== task).concat(task);
+    state.paused = false;
+    changed();
+  }
+  function importBook(title) {
+    const name = title.trim().replace(/\.txt$/i, '') || '本地 TXT';
+    const book = makeBook('local-' + (++importNumber), name, '', '', '', '本地 TXT', 2);
+    state.shelf.unshift(book);
+    open(book.id);
+  }
+  function setPaused(value) {
+    state.paused = Boolean(value);
+    changed();
+  }
+  reset();
+  timer = setInterval(tick, 420);
+  return { state, findLocalBook, go, open, back, search, enqueue, retry, cancel, dismiss: cancel,
+    preset, setPaused, importBook, dispose: () => clearInterval(timer) };
+}
+
+  </script>
+  <script>
+'use strict';
+
+const $ = id => document.getElementById(id);
+const paths = {
+  search: '<circle cx="10.8" cy="10.8" r="6.9"/><path d="m16 16 4.7 4.7"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="m6 6 12 12M18 6 6 18"/>',
+  back: '<path d="m10.5 5.5-6.5 6.5 6.5 6.5M4.6 12H20"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  up: '<path d="m6 15 6-6 6 6"/>',
+  reset: '<path d="M3 4v5h5"/><path d="M3.3 9A8 8 0 1 1 4.6 17"/>',
+  retry: '<path d="M20 5v5h-5M4 19v-5h5"/><path d="M4.8 9a7.5 7.5 0 0 1 12.6-3l2.2 2.4M19.2 15a7.5 7.5 0 0 1-12.6 3l-2.2-2.4"/>',
+  library: '<path d="M4 4h3v16H4zM10 4h3v16h-3zM15 5l3-1 4 15-3 1z"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/>',
+  book: '<path d="M4 4.5c2.8-1 5.6-.6 8 1.1 2.4-1.7 5.2-2.1 8-1.1V19c-2.8-.9-5.6-.5-8 1-2.4-1.5-5.2-1.9-8-1zM12 6v14"/>',
+  branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10M6 15c0-5 12-1 12-7"/>',
+  sliders: '<path d="M3 6h7m4 0h7M3 17h12m4 0h2"/><circle cx="12" cy="6" r="2"/><circle cx="17" cy="17" r="2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.5 1.5m11.2 11.2 1.5 1.5M4.9 19.1l1.5-1.5M17.6 6.4l1.5-1.5"/>',
+  moon: '<path d="M20.7 13.2A8.8 8.8 0 0 1 10.8 3.3a8.8 8.8 0 1 0 9.9 9.9z"/>',
+  headphones: '<path d="M4 14v-2a8 8 0 0 1 16 0v2M4 13h3v7H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 1-2zm16 0h-3v7h2a2 2 0 0 0 2-2v-3a2 2 0 0 0-1-2z"/>',
+  signal: '<path d="M3 18v2m5-7v7m5-11v11m5-16v16" stroke-width="2.6"/>',
+  wifi: '<path d="M2 8a16 16 0 0 1 20 0M5.5 12a11 11 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="20" r=".8" fill="currentColor"/>',
+  battery: '<rect x="2" y="6" width="17" height="12" rx="2"/><path d="M22 10v4"/><rect x="5" y="9" width="10" height="6" rx=".8" fill="currentColor" stroke="none"/>',
+  arrowdown: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+  check: '<path d="m4 12 5 5L20 6"/>',
+  offline: '<path d="m3 3 18 18M2 8a17 17 0 0 1 4.5-2.4M10 4.5A16 16 0 0 1 22 8M5.5 12a10 10 0 0 1 5-1.9M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="20" r=".8" fill="currentColor"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 6v6l4 2"/>',
+  pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
+  play: '<path d="m7 4 12 8-12 8z"/>'
+};
+function icon(name) {
+  return '<svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24">' + paths[name] + '</svg>';
+}
+document.querySelectorAll('[data-icon]').forEach(node => { node.outerHTML = icon(node.dataset.icon); });
+const escapeText = text => String(text ?? '').replace(/[&<>"']/g, ch =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const htmlCache = new WeakMap();
+function write(node, markup) {
+  if (htmlCache.get(node) === markup) return;
+  const previous = node.contains(document.activeElement) ? document.activeElement : null;
+  node.innerHTML = markup;
+  htmlCache.set(node, markup);
+  if (!previous) return;
+  const actions = Array.from(node.querySelectorAll('button:not(:disabled)'));
+  const match = actions.find(b => b.id && b.id === previous.id ||
+    b.dataset.id && b.dataset.id === previous.dataset.id && b.dataset.job === previous.dataset.job) ||
+    actions.find(b => b.dataset.id && b.dataset.id === previous.dataset.id);
+  if (match) match.focus({ preventScroll: true });
+}
+let expanded = true, lastQuery = null, lastPage = '', snackbarBook = '', snackTimer = null;
+let searchPosition = null;
+let prefs = { theme: 'day', width: '390', type: 'normal' };
+const demo = createBookDemo(event => {
+  render();
+  if (event.type === 'added' && s.page !== 'reader') {
+    showSnack('《' + event.book.title + '》已加入书架', event.book.id);
+  }
+});
+const s = demo.state;
+
+function jobButton(action, book, caption, classes = '', glyph = '') {
+  return '<button class="' + classes + '" data-job="' + action + '" data-id="' + escapeText(book.id) +
+    '" aria-label="' + escapeText(caption + '《' + book.title + '》') + '">' +
+    (glyph ? icon(glyph) : '') + caption + '</button>';
+}
+function taskLabel(task) {
+  switch (task.status) {
+    case 'queued': return '排队中';
+    case 'fetching': return '获取中…';
+    case 'downloading': return '下载中' + (task.progress === null ? '…' : ' <span data-pct="' + escapeText(task.id) + '"></span>');
+    case 'importing': return '正在加入书架…';
+    case 'failed': return '下载失败';
+  }
+}
+function controls(task, compact) {
+  if (task.status === 'importing') return '';
+  if (task.status === 'failed') {
+    return jobButton('retry', task.book, '重试', 'mini-act') +
+      (compact ? '' : jobButton('dismiss', task.book, '关闭', 'mini-act'));
+  }
+  return jobButton('cancel', task.book, '取消', 'mini-act');
+}
+function progressBar(task) {
+  if (task.status !== 'downloading' && task.status !== 'fetching' && task.status !== 'importing') return '';
+  return '<span class="track' + (task.progress === null ? ' indeterminate' : '') +
+    '" aria-hidden="true"><i data-bar="' + escapeText(task.id) + '"></i></span>';
+}
+function shelf() {
+  write($('shelf-books'), s.shelf.map(b =>
+    '<button class="shelfbook" data-job="open" data-id="' + escapeText(b.id) + '">' +
+    '<span aria-hidden="true" class="cover c' + b.cover + '"><span>' + escapeText(b.title) + '</span><i></i></span>' +
+    '<span class="bookcopy"><strong>' + escapeText(b.title) + '</strong>' +
+    (b.author ? '<span class="byline">' + escapeText(b.author) + '</span>' : '') +
+    '<span class="bookmeta">' + escapeText([b.chapters, b.words].filter(Boolean).join(' · ')) +
+    '</span></span></button>').join(''));
+  if (!s.tasks.length) { write($('shelf-tasks'), ''); return; }
+  const failures = s.tasks.filter(t => t.status === 'failed').length;
+  const summary = s.tasks.length + ' 项' + (failures ? ' · ' + failures + ' 项失败' : '');
+  const first = s.tasks.find(t => t.status !== 'failed') || s.tasks[0];
+  const items = s.tasks.map(t => '<div class="taskitem"><span class="taskname">' + escapeText(t.book.title) +
+    '<small>' + taskLabel(t) + (t.error ? ' · ' + escapeText(t.error) : '') + '</small></span>' +
+    '<span class="taskcontrols">' + controls(t, false) + '</span>' + progressBar(t) + '</div>').join('');
+  write($('shelf-tasks'), '<div class="taskstrip"><button class="tasksummary" id="toggle-tasks" aria-controls="job-list" aria-expanded="' + expanded + '">' +
+    icon('arrowdown') + '下载任务 <span class="count">' + summary + '</span>' + icon(expanded ? 'up' : 'down') +
+    '</button>' + (!expanded ? '<div class="task-preview">' + escapeText(first.book.title) + ' · ' + taskLabel(first) + '</div>' : '') +
+    '<div id="job-list"' + (expanded ? '' : ' hidden') + '>' + items + '</div></div>');
+}
+function emptyState(glyph, title, copy, retry = false) {
+  return '<div class="empty-state"><span class="empty-icon">' + icon(glyph) + '</span><h3>' + title +
+    '</h3><p>' + copy + '</p>' + (retry ? retrySearch('重新搜索') : '') + '</div>';
+}
+function retrySearch(caption) {
+  return '<button class="textbtn" data-job="repeat">' + caption + '</button>';
+}
+function searchPage() {
+  if (lastQuery !== s.query) {
+    $('query').value = s.query;
+    lastQuery = s.query;
+    syncField();
+  }
+  const status = s.searchStatus;
+  let feedback = '';
+  if (status === 'idle') {
+    feedback = emptyState('book', '想找哪本书？', '输入书名或作者，找到后即可下载到书架。');
+  } else if (status === 'offline') {
+    feedback = emptyState('offline', '当前无网络', '恢复网络后可以重试。书架中的书仍可离线阅读。', true);
+  } else if (status === 'loading' || (status === 'partial' && !s.results.length)) {
+    feedback = emptyState('search', '正在搜索…', '找到的作品会陆续显示。');
+  } else if (status === 'incomplete' && !s.results.length) {
+    feedback = emptyState('clock', '搜索未完成', '部分查询暂时没有响应，可以再试一次。', true);
+  } else if (status === 'done' && !s.results.length) {
+    feedback = emptyState('search', '没找到相关书籍', '试试简短的书名，或输入作者名。');
+  } else {
+    feedback = '<div class="resulthead"><b>「' + escapeText(s.query) + '」相关作品</b><span>' + s.results.length + ' 部</span></div>';
+    if (status === 'partial') feedback += '<div class="notice">' + icon('clock') + '<span>正在查找更多结果…</span></div>';
+    if (status === 'incomplete') feedback += '<div class="notice warn"><span>部分查询未完成，已有结果可下载。</span>' + retrySearch('重试') + '</div>';
+  }
+  write($('search-feedback'), feedback);
+  write($('results'), s.results.map(b => {
+    const local = demo.findLocalBook(b);
+    const task = s.tasks.find(t => t.id === b.id);
+    let action = '', status = '', bar = '';
+    const meta = [b.meta];
+    if (local) {
+      meta.push('已在书架');
+      action = jobButton('open', local, '打开', 'action open-local', 'book');
+    } else if (task) {
+      const failed = task.status === 'failed';
+      status = '<span class="state-label' + (failed ? ' warn' : '') + '">' + taskLabel(task) +
+        (failed && task.error ? ' · ' + escapeText(task.error) : '') + '</span>';
+      action = controls(task, true);
+      bar = progressBar(task);
+    } else {
+      action = jobButton('enqueue', b, '下载', 'action small', 'arrowdown');
+    }
+    return '<article class="result" data-result-id="' + escapeText(b.id) + '"><div class="resulttext"><h3>' + escapeText(b.title) + '</h3>' +
+      (b.author ? '<span class="byline">' + escapeText(b.author) + '</span>' : '') +
+      (meta.some(Boolean) ? '<span class="bookmeta">' + escapeText(meta.filter(Boolean).join(' · ')) + '</span>' : '') +
+      status + '</div><div class="resultaction">' + action + '</div>' + bar + '</article>';
+  }).join(''));
+}
+function reader() {
+  const b = s.shelf.find(b => b.id === s.readerId);
+  if (!b) return;
+  write($('reader-body'), '<div class="cover c' + b.cover + '" aria-hidden="true"><span>' + escapeText(b.title) +
+    '</span><i></i></div><h3>' + escapeText(b.title) + '</h3><div class="byline">' + escapeText(b.author) +
+    '</div><p>已打开这本本地书。此原型仅演示开书和返回操作。</p>');
+}
+function render() {
+  const pageChanged = lastPage !== s.page;
+  if (pageChanged && s.page === 'shelf') {
+    lastQuery = null;
+    searchPosition = null;
+  }
+  ['shelf', 'search', 'reader'].forEach(page => { $(page).hidden = page !== s.page; });
+  if (s.page === 'shelf') shelf();
+  if (s.page === 'search') searchPage();
+  if (s.page === 'reader') reader();
+  const running = new Map(s.tasks.map(t => [t.id, t.progress]));
+  document.querySelectorAll('[data-pct]').forEach(n => { n.textContent = (running.get(n.dataset.pct) ?? 0) + '%'; });
+  document.querySelectorAll('[data-bar]').forEach(n => {
+    const pct = running.get(n.dataset.bar);
+    n.style.width = typeof pct === 'number' ? pct + '%' : '';
+  });
+  const transitioning = ['loading', 'partial'].includes(s.searchStatus) || s.tasks.some(t => t.status !== 'failed');
+  $('motion').hidden = !transitioning;
+  write($('motion'), icon(s.paused ? 'play' : 'pause') + (s.paused ? '继续流程' : '暂停流程'));
+  document.querySelectorAll('[data-scene]').forEach(b => b.setAttribute('aria-pressed', b.dataset.scene === s.scene));
+  $('more-scenes').value = Array.from($('more-scenes').options).some(o => o.value === s.scene) ? s.scene : '';
+  const playing = s.shelf.find(b => b.id === s.playingId);
+  $('audio-state').textContent = playing ? '模拟在听 · ' + playing.title : '模拟听书已停止';
+  if (pageChanged) {
+    if (s.page === 'search' && searchPosition?.query === s.query) {
+      const viewport = $('viewport');
+      viewport.scrollTop = searchPosition.top;
+      const row = savedRow(searchPosition.anchor);
+      if (row) viewport.scrollTop += row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - searchPosition.offset;
+    } else {
+      $('viewport').scrollTop = 0;
+    }
+    lastPage = s.page;
+  }
+}
+function syncField() {
+  $('clear').hidden = !$('query').value;
+  $('submit-query').disabled = !$('query').value.trim();
+}
+function hideSnack() {
+  clearTimeout(snackTimer);
+  $('snack').hidden = true;
+  $('snack-text').textContent = '';
+  snackbarBook = '';
+}
+function showSnack(text, id = '') {
+  hideSnack();
+  snackbarBook = id;
+  $('snack-open').hidden = !id;
+  $('snack').hidden = false;
+  $('snack-text').textContent = text;
+  if (!s.paused) snackTimer = setTimeout(hideSnack, 6200);
+}
+function displayPrefs() {
+  $('app').dataset.theme = prefs.theme;
+  $('app').dataset.type = prefs.type;
+  document.documentElement.style.setProperty('--phone-width', prefs.width + 'px');
+  $('board-size').textContent = prefs.width + ' dp';
+  ['theme', 'width', 'type'].forEach(key => document.querySelectorAll('[data-' + key + '-choice]').forEach(b =>
+    b.setAttribute('aria-pressed', String(b.dataset[key + 'Choice'] === prefs[key]))));
+}
+const compact = window.matchMedia('(max-width: 740px)');
+function review(show, focus = true) {
+  const open = compact.matches && show;
+  document.body.classList.toggle('reviewing', open);
+  $('review-toggle').setAttribute('aria-expanded', open);
+  $('backdrop').hidden = !open;
+  document.querySelector('.stage').inert = open;
+  $('inspector').inert = compact.matches && !open;
+  if (compact.matches) {
+    $('inspector').setAttribute('role', 'dialog');
+    $('inspector').setAttribute('aria-modal', String(open));
+  } else {
+    $('inspector').removeAttribute('role');
+    $('inspector').removeAttribute('aria-modal');
+  }
+  if (focus && compact.matches) (open ? $('review-close') : $('review-toggle')).focus({ preventScroll: true });
+}
+function savedRow(id) {
+  return id ? $('results').querySelector('[data-result-id="' + CSS.escape(id) + '"]') : null;
+}
+function focusPage() {
+  const previous = s.page === 'search' && searchPosition?.query === s.query
+    ? savedRow(searchPosition.opener)?.querySelector('button') : null;
+  (previous || $(s.page + '-title')).focus({ preventScroll: true });
+}
+function leavePage(opener) {
+  if (s.page === 'search') {
+    const viewport = $('viewport');
+    const edge = viewport.getBoundingClientRect().top;
+    const top = viewport.scrollTop;
+    // Keep the same work in view even if a late search result is inserted above it.
+    const anchor = top > 0 && (opener || Array.from($('results').children).find(row => row.getBoundingClientRect().bottom > edge));
+    searchPosition = { query: s.query, top, anchor: anchor?.dataset?.resultId,
+      offset: anchor ? anchor.getBoundingClientRect().top - edge : 0, opener: opener?.dataset.resultId };
+  }
+  hideSnack();
+}
+function chooseScene(key) {
+  hideSnack();
+  lastQuery = null;
+  searchPosition = null;
+  expanded = true;
+  demo.preset(key);
+  history.replaceState({ page: s.page, prototype: true }, '');
+  $('viewport').scrollTop = 0;
+  review(false, false);
+  focusPage();
+}
+function navigate(page, id, opener) {
+  const from = s.page;
+  s.scene = '';
+  leavePage(opener);
+  if (page === 'reader') demo.open(id);
+  else demo.go(page);
+  if (from !== s.page) history.pushState({ page: s.page, from, id, prototype: true }, '');
+  focusPage();
+}
+function back() {
+  s.scene = '';
+  if (history.state?.prototype && history.state.from) {
+    history.back();
+  } else {
+    leavePage();
+    demo.back();
+    history.replaceState({ page: s.page, prototype: true }, '');
+    focusPage();
+  }
+}
+window.addEventListener('popstate', e => {
+  s.scene = '';
+  leavePage(document.activeElement.closest('[data-result-id]'));
+  if (e.state?.page === 'reader' && s.shelf.some(b => b.id === e.state.id)) demo.open(e.state.id);
+  else demo.go(e.state?.page === 'search' ? 'search' : 'shelf');
+  review(false, false);
+  focusPage();
+});
+$('start-search').addEventListener('click', () => navigate('search'));
+$('reader-back').addEventListener('click', back);
+$('search-back').addEventListener('click', back);
+$('snack-open').addEventListener('click', () => navigate('reader', snackbarBook));
+$('snack-close').addEventListener('click', hideSnack);
+function clearQuery() {
+  s.scene = '';
+  lastQuery = null;
+  searchPosition = null;
+  demo.search('');
+  $('viewport').scrollTop = 0;
+}
+$('query').addEventListener('input', () => {
+  if ($('query').value.trim()) syncField();
+  else clearQuery();
+});
+$('search-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!$('query').value.trim()) return;
+  hideSnack();
+  s.scene = '';
+  $('query').blur();
+  lastQuery = null;
+  demo.search($('query').value);
+});
+$('clear').addEventListener('click', () => {
+  clearQuery();
+  $('query').focus();
+});
+$('app').addEventListener('click', event => {
+  if (event.target.closest('#toggle-tasks')) {
+    expanded = !expanded;
+    shelf();
+    render();
+    return;
+  }
+  const button = event.target.closest('[data-job]');
+  if (!button) return;
+  const { job, id } = button.dataset;
+  s.scene = '';
+  if (job === 'open') return navigate('reader', id, button.closest('[data-result-id]'));
+  if (job === 'repeat') return demo.search(s.query);
+  const title = (s.tasks.find(t => t.id === id)?.book || s.results.find(b => b.id === id))?.title || '';
+  if (job === 'enqueue' || job === 'retry') expanded = true;
+  demo[job](id);
+  if (job === 'enqueue') $('announce').textContent = '《' + title + '》已进入下载队列';
+  if (job === 'cancel') showSnack('已取消下载《' + title + '》');
+  if (job === 'dismiss') $('announce').textContent = '已关闭失败任务';
+});
+$('import').addEventListener('click', () => $('file-picker').click());
+$('file-picker').addEventListener('change', event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  if (!/\.txt$/i.test(file.name)) return showSnack('请选择 TXT 文件');
+  hideSnack();
+  s.scene = '';
+  demo.importBook(file.name);
+  history.pushState({ page: 'reader', from: 'shelf', id: s.readerId, prototype: true }, '');
+  focusPage();
+});
+$('more-scenes').addEventListener('change', e => { if (e.target.value) chooseScene(e.target.value); });
+$('motion').addEventListener('click', () => demo.setPaused(!s.paused));
+$('inspector').addEventListener('click', event => {
+  const b = event.target.closest('button');
+  if (!b) return;
+  if (b.dataset.scene) return chooseScene(b.dataset.scene);
+  for (const key of ['theme', 'width', 'type']) {
+    if (b.dataset[key + 'Choice']) {
+      prefs[key] = b.dataset[key + 'Choice'];
+      displayPrefs();
+    }
+  }
+});
+$('reset').addEventListener('click', () => {
+  prefs = { theme: 'day', width: '390', type: 'normal' };
+  displayPrefs();
+  chooseScene('shelf');
+});
+$('review-toggle').addEventListener('click', () => review(true));
+$('review-close').addEventListener('click', () => review(false));
+$('backdrop').addEventListener('click', () => review(false));
+compact.addEventListener('change', () => review(false, false));
+document.addEventListener('keydown', event => {
+  if (document.body.classList.contains('reviewing')) {
+    if (event.key === 'Escape') { event.preventDefault(); review(false); }
+    if (event.key === 'Tab') {
+      const tabs = Array.from($('inspector').querySelectorAll('button,select')).filter(el => el.offsetParent && !el.disabled);
+      const first = tabs[0], last = tabs[tabs.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+  } else if (event.key === 'Escape' && s.page !== 'shelf') {
+    event.preventDefault();
+    back();
+  }
+});
+history.replaceState({ page: 'shelf', prototype: true }, '');
+window.addEventListener('pagehide', e => { if (!e.persisted) demo.dispose(); });
+displayPrefs();
+review(false, false);
+render();
+
+  </script>
+</body>
+</html>
