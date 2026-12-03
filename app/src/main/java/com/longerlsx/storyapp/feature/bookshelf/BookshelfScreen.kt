@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +25,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -51,14 +53,24 @@ import com.longerlsx.storyapp.R
 import com.longerlsx.storyapp.core.model.Book
 import java.util.Locale
 
-@Suppress("UNUSED_PARAMETER", "DEPRECATION")
+@Suppress("DEPRECATION")
 @Composable
 fun BookshelfScreen(
     books: List<Book>,
     onImportTxt: () -> Unit,
     onOpenSourceEntry: () -> Unit,
     onOpenBook: (String) -> Unit,
+    taskStrip: @Composable () -> Unit = {},
 ) {
+    LibrarySystemBars()
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
+        BookshelfContent(books, padding, onImportTxt, onOpenSourceEntry, onOpenBook, taskStrip)
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+internal fun LibrarySystemBars() {
     val background = MaterialTheme.colorScheme.background
     val view = LocalView.current
     SideEffect {
@@ -72,7 +84,7 @@ fun BookshelfScreen(
         val window = (context as? Activity)?.window ?: return@SideEffect
         val insetsController = WindowCompat.getInsetsController(window, view)
         val useDarkIcons = background.luminance() > 0.5f
-        // Only the visible bookshelf owns this effect; ReaderScreen manages its own bars.
+        insetsController.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
         window.statusBarColor = background.toArgb()
         window.navigationBarColor = background.toArgb()
         insetsController.isAppearanceLightStatusBars = useDarkIcons
@@ -81,14 +93,6 @@ fun BookshelfScreen(
             window.isNavigationBarContrastEnforced = false
         }
     }
-    Scaffold(containerColor = background) { padding ->
-        BookshelfContent(
-            books = books,
-            padding = padding,
-            onImportTxt = onImportTxt,
-            onOpenBook = onOpenBook,
-        )
-    }
 }
 
 @Composable
@@ -96,7 +100,9 @@ private fun BookshelfContent(
     books: List<Book>,
     padding: PaddingValues,
     onImportTxt: () -> Unit,
+    onOpenSourceEntry: () -> Unit,
     onOpenBook: (String) -> Unit,
+    taskStrip: @Composable () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -105,7 +111,8 @@ private fun BookshelfContent(
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp),
     ) {
         item {
-            BookshelfHeader(onImportTxt = onImportTxt)
+            BookshelfHeader(onImportTxt, onOpenSourceEntry)
+            taskStrip()
         }
 
         if (books.isEmpty()) {
@@ -128,7 +135,7 @@ private fun BookshelfContent(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BookshelfHeader(onImportTxt: () -> Unit) {
+private fun BookshelfHeader(onImportTxt: () -> Unit, onSearch: () -> Unit) {
     Column(modifier = Modifier.padding(bottom = 24.dp)) {
         Text(
             text = stringResource(R.string.app_name),
@@ -149,18 +156,21 @@ private fun BookshelfHeader(onImportTxt: () -> Unit) {
                     .semantics { heading() },
                 style = MaterialTheme.typography.headlineLarge,
             )
-            Button(
-                onClick = onImportTxt,
-                modifier = Modifier.heightIn(min = 48.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            ) {
-                ImportIcon()
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = "导入 TXT", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onSearch, contentPadding = PaddingValues(horizontal = 14.dp)) {
+                    SearchIcon()
+                    Spacer(Modifier.width(6.dp))
+                    Text("搜书")
+                }
+                OutlinedButton(onClick = onImportTxt, contentPadding = PaddingValues(horizontal = 14.dp)) {
+                    ImportIcon()
+                    Spacer(Modifier.width(6.dp))
+                    Text("导入 TXT")
+                }
             }
         }
         Text(
-            text = "本地 TXT · 按最近阅读",
+            text = "按最近阅读",
             modifier = Modifier.padding(top = 8.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -169,8 +179,18 @@ private fun BookshelfHeader(onImportTxt: () -> Unit) {
 }
 
 @Composable
+internal fun SearchIcon() {
+    val color = LocalContentColor.current
+    Canvas(Modifier.size(18.dp)) {
+        val radius = size.width * 0.30f
+        drawCircle(color, radius, Offset(radius * 1.4f, radius * 1.4f), style = Stroke(1.7.dp.toPx()))
+        drawLine(color, Offset(size.width * .64f, size.height * .64f), Offset(size.width * .91f, size.height * .91f), 1.7.dp.toPx(), StrokeCap.Round)
+    }
+}
+
+@Composable
 private fun ImportIcon() {
-    val color = MaterialTheme.colorScheme.onPrimary
+    val color = LocalContentColor.current
     Canvas(modifier = Modifier.size(20.dp)) {
         val inset = 3.dp.toPx()
         drawLine(
@@ -200,11 +220,11 @@ private fun EmptyBookshelf() {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "还没有导入书籍",
+            text = "书架还是空的",
             style = MaterialTheme.typography.titleMedium,
         )
         Text(
-            text = "导入本地 TXT 后会在这里继续阅读。",
+            text = "搜一本书，或导入本地 TXT。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

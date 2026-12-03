@@ -135,6 +135,7 @@ This is mandatory for both:
 | BUG-2026-073 | Two short questions occupy the prefetch window and delay a long answer at 1.45× | resolved on reproduced emulator excerpt, Xiaomi 15 Ultra listening pending | `tts`, `prefetch`, `playback-rate` | [BUG-2026-073-tts-short-dialogue-prefetch-window.json](BUG-2026-073-tts-short-dialogue-prefetch-window.json) |
 | BUG-2026-074 | Diagonal starts and short same-direction flicks return to the current page | resolved for reproduced emulator gestures, Xiaomi 15 Ultra evaluation pending | `page-mode`, `gesture`, `compose` | [BUG-2026-074-short-and-diagonal-page-swipes-return-to-start.json](BUG-2026-074-short-and-diagonal-page-swipes-return-to-start.json) |
 | BUG-2026-075 | A standalone 嗯。 is silently skipped before its pronunciation alias can be applied | fixed in 12-02 Ayato build | `tts`, `mnn`, `text-normalization` | [BUG-2026-075-tts-interjection-alias-filtered.json](BUG-2026-075-tts-interjection-alias-filtered.json) |
+| BUG-2026-076 | 清空搜书输入框后仍显示旧作品 | resolved | `compose`, `search`, `navigation` | [BUG-2026-076-search-results-survive-clear.json](BUG-2026-076-search-results-survive-clear.json) |
 
 ## Retrieval Hints For Future Threads
 

@@ -131,7 +131,9 @@ fun ReaderScreen(
     onBack: () -> Unit,
     listeningOpenRequest: ReaderTtsStartRequest? = null,
     onListeningOpenHandled: () -> Unit = {},
+    backLabel: String = "返回书架",
 ) {
+    BackHandler(onBack = onBack)
     val state = produceState<ReaderScreenState>(
         initialValue = ReaderScreenState.Loading,
         key1 = bookId,
@@ -163,6 +165,7 @@ fun ReaderScreen(
         ReaderScreenState.NotFound -> ReaderNotFoundContent(
             padding = PaddingValues(0.dp),
             onBack = onBack,
+            backLabel = backLabel,
         )
 
         is ReaderScreenState.Ready -> ReaderWithBlockedText(
@@ -171,6 +174,7 @@ fun ReaderScreen(
             settingsStore = settingsStore,
             ttsController = ttsController,
             onBack = onBack,
+            backLabel = backLabel,
             listeningOpenRequest = listeningOpenRequest,
             onListeningOpenHandled = onListeningOpenHandled,
         )
@@ -197,6 +201,7 @@ private fun ReaderLoadingContent(
 private fun ReaderNotFoundContent(
     padding: PaddingValues,
     onBack: () -> Unit,
+    backLabel: String,
 ) {
     Column(
         modifier = Modifier
@@ -213,7 +218,7 @@ private fun ReaderNotFoundContent(
                 .padding(top = 24.dp)
                 .fillMaxWidth(),
         ) {
-            Text(text = "返回书架")
+            Text(text = backLabel)
         }
     }
 }
@@ -233,6 +238,7 @@ private fun ReaderWithBlockedText(
     settingsStore: ReaderSettingsStore,
     ttsController: ReaderTtsController,
     onBack: () -> Unit,
+    backLabel: String,
     listeningOpenRequest: ReaderTtsStartRequest?,
     onListeningOpenHandled: () -> Unit,
 ) {
@@ -272,14 +278,14 @@ private fun ReaderWithBlockedText(
                         color = session.palette.content)
                     if (snapshot?.allHidden == true) Button(onClick = ui::openManagement) { Text("管理屏蔽规则") }
                     if (error != null) Button(onClick = { retry++ }) { Text("重试") }
-                    if (snapshot?.allHidden == true || error != null) Button(onClick = onBack) { Text("返回书架") }
+                    if (snapshot?.allHidden == true || error != null) Button(onClick = onBack) { Text(backLabel) }
                 }
             } else {
                 val opening = remember(snapshot) { snapshot.locate(session.rawAnchor) }
                 ReaderReadyContent(PaddingValues(0.dp),
                     state.copy(chapters = snapshot.chapters, initialChapterIndex = opening.chapterIndex,
                         initialCharOffset = opening.charOffset), snapshot, settingsStore, ttsController,
-                    onBack, listeningOpenRequest, onListeningOpenHandled, ui, session, rules.size)
+                    onBack, backLabel, listeningOpenRequest, onListeningOpenHandled, ui, session, rules.size)
             }
         }
         ReaderTextBlockOverlay(ui, store, session.palette, onReadHere = { session.readHere() },
@@ -295,6 +301,7 @@ private fun ReaderReadyContent(
     settingsStore: ReaderSettingsStore,
     ttsController: ReaderTtsController,
     onBack: () -> Unit,
+    backLabel: String,
     listeningOpenRequest: ReaderTtsStartRequest?,
     onListeningOpenHandled: () -> Unit,
     blockUi: ReaderTextBlockUiState,
@@ -610,7 +617,7 @@ private fun ReaderReadyContent(
             if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) elapsed += now - previous
             previous = now
         }
-        position.fail(request.id, "定位等待超时，可以重试或返回书架。")
+        position.fail(request.id, "定位等待超时，可以重试或${backLabel}。")
     }
 
     BackHandler {
@@ -1254,7 +1261,7 @@ private fun ReaderReadyContent(
                 Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(message, color = themePalette.content)
                     Button(onClick = { contentRetry += 1; position.retry() }) { Text("重试") }
-                    Button(onClick = ::leaveReader) { Text("返回书架") }
+                    Button(onClick = ::leaveReader) { Text(backLabel) }
                 }
             }
         }

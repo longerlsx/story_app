@@ -14,6 +14,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,6 +25,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.longerlsx.storyapp.LibraryInitializationState
 import com.longerlsx.storyapp.StoryApplication
 import com.longerlsx.storyapp.core.model.ImportSourceType
+import com.longerlsx.storyapp.data.online.OnlineBookManager
 import com.longerlsx.storyapp.feature.bookshelf.BookshelfScreen
 import com.longerlsx.storyapp.feature.importer.ExternalImportHandler
 import com.longerlsx.storyapp.feature.importer.ExternalImportPayload
@@ -39,7 +43,11 @@ import com.longerlsx.storyapp.feature.reader.ReaderScreen
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsIntentFactory
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsNavigationPolicy
 import com.longerlsx.storyapp.feature.reader.tts.ReaderTtsStartRequest
+import com.longerlsx.storyapp.feature.source.DownloadTaskStrip
 import com.longerlsx.storyapp.feature.source.SourceEntryScreen
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -87,11 +95,12 @@ fun StoryApp(
 }
 
 @Composable
-private fun ReadyStoryApp(
+internal fun ReadyStoryApp(
     application: StoryApplication,
     initialization: LibraryInitializationState.Ready,
     externalIntent: Intent?,
     onExternalIntentConsumed: () -> Unit,
+    online: OnlineBookManager = application.onlineBooks,
 ) {
     val initialRoute by produceState<InitialReaderRoute?>(initialValue = null, key1 = application) {
         val bookId = withContext(Dispatchers.IO) {
@@ -119,6 +128,14 @@ private fun ReadyStoryApp(
         initialBookId = route.bookId,
     )
     val books by application.bookRepository.observeBookshelf().collectAsState(initial = emptyList())
+    val searchPages = rememberSaveableStateHolder()
+    LaunchedEffect(appState.currentScreen, online) {
+        if (appState.currentScreen == AppScreen.BOOKSHELF) {
+            // Reaching the shelf also discards the saved search draft and scroll anchor.
+            searchPages.removeState(AppScreen.SOURCE_ENTRY.name)
+            online.search("")
+        }
+    }
     val scope = rememberCoroutineScope()
     val snackbarHost = remember { SnackbarHostState() }
     val importMutex = remember { Mutex() }
@@ -126,7 +143,7 @@ private fun ReadyStoryApp(
     var pendingListeningOpenRequest by remember { mutableStateOf<ReaderTtsStartRequest?>(null) }
     val settingsWriteError by application.readerSettingsStore.writeError.collectAsState()
     val progressWriteError by application.progressWriteError.collectAsState()
-    fun openReaderWithTtsGuard(bookId: String) {
+    fun openReaderWithTtsGuard(bookId: String, origin: AppScreen = AppScreen.BOOKSHELF) {
         pendingListeningOpenRequest = null
         if (
             ReaderTtsNavigationPolicy.shouldStopForOpenReader(
@@ -137,7 +154,26 @@ private fun ReadyStoryApp(
         ) {
             ttsController.stopByNavigation()
         }
-        appState.openReader(bookId)
+        appState.openReader(bookId, origin)
+    }
+
+    val openNoticeBook by rememberUpdatedState<(String) -> Unit> { id ->
+        openReaderWithTtsGuard(id, appState.currentScreen)
+    }
+    val reading = appState.currentScreen == AppScreen.READER
+    LaunchedEffect(online, reading) {
+        online.state.mapNotNull { it.notice }.distinctUntilChangedBy { it.id }.collectLatest { notice ->
+            online.consumeNotice(notice.id)
+            if (!reading) {
+                val result = snackbarHost.showSnackbar(
+                    message = "《${notice.title}》" + if (notice.duplicate) "已在书架" else "已加入书架",
+                    actionLabel = "打开",
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) openNoticeBook(notice.localId)
+            }
+        }
     }
 
     suspend fun importPreparedPayload(
@@ -235,7 +271,11 @@ private fun ReadyStoryApp(
                     if (!importing) importLauncher.launch(arrayOf("text/plain", "text/*", "*/*"))
                 },
                 onOpenSourceEntry = appState::openSourceEntry,
-                onOpenBook = ::openReaderWithTtsGuard,
+                onOpenBook = { openReaderWithTtsGuard(it) },
+                taskStrip = {
+                    val state by online.state.collectAsState()
+                    DownloadTaskStrip(state.tasks, online::retry, online::cancel, online::dismiss)
+                },
             )
 
             AppScreen.READER -> ReaderScreen(
@@ -243,14 +283,25 @@ private fun ReadyStoryApp(
                 repository = application.bookRepository,
                 settingsStore = application.readerSettingsStore,
                 ttsController = ttsController,
-                onBack = appState::openBookshelf,
+                onBack = appState::returnFromReader,
+                backLabel = if (appState.readerReturnScreen == AppScreen.SOURCE_ENTRY) "返回搜书" else "返回书架",
                 listeningOpenRequest = pendingListeningOpenRequest,
                 onListeningOpenHandled = { pendingListeningOpenRequest = null },
             )
 
-            AppScreen.SOURCE_ENTRY -> SourceEntryScreen(
-                onBack = appState::openBookshelf,
-            )
+            AppScreen.SOURCE_ENTRY -> searchPages.SaveableStateProvider(AppScreen.SOURCE_ENTRY.name) {
+                val state by online.state.collectAsState()
+                SourceEntryScreen(
+                    state = state,
+                    books = books,
+                    onSearch = online::search,
+                    onDownload = online::enqueue,
+                    onRetry = online::retry,
+                    onCancel = online::cancel,
+                    onOpen = { openReaderWithTtsGuard(it, AppScreen.SOURCE_ENTRY) },
+                    onBack = appState::openBookshelf,
+                )
+            }
         }
         if (importing) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter))
